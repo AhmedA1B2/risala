@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:risala/custom/custom_menu_itme/custom_menu_itme1.dart';
 import 'package:risala/translation/translation.dart';
 
 void main() {
@@ -60,6 +62,33 @@ void main() {
 
     expect(translations.single.theQuran, arabic.single.theQuran);
   });
+  testWidgets('menu item does not overflow when constrained during animation',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 84,
+              child: CustomMenuItme(
+                textItme:
+                    'هذه عبارة طويلة لاختبار عرض القائمة على الشاشات الضيقة',
+                iconItme: Icons.language,
+                heroTag: 'menu-overflow-test',
+                onPressed: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(tester.takeException(), isNull);
+  });
+
 }
 
 Map<String, dynamic> _localeMap(dynamic value) {
