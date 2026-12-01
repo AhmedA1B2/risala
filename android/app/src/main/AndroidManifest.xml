@@ -20,7 +20,8 @@
     <!-- 🧭 الحساسات -->
     <uses-permission android:name="android.permission.BODY_SENSORS" />
     <uses-feature android:name="android.hardware.sensor.compass" android:required="false" />
-    <uses-feature android:name="android.hardware.location.gps" />
+    <!-- GPS is optional: devices without GPS can still use saved coordinates/compass features. -->
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <!-- 🔔 الإشعارات -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
