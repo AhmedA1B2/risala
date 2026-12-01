@@ -65,6 +65,13 @@ android {
     }
 
     buildTypes {
+        // Keep the development build alongside the Play Store release.
+        // This prevents Flutter from uninstalling the signed production app
+        // when installing a locally debug-signed APK.
+        debug {
+            applicationIdSuffix ".debug"
+        }
+
         release {
             // هنا قمنا بتغيير التوقيع من debug إلى release
             signingConfig = signingConfigs.release

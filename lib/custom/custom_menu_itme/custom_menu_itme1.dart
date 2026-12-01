@@ -71,14 +71,19 @@ class _CustomMenuItmeState extends State<CustomMenuItme> {
                       color: blackColor,
                     ),
                   ),
-                  Text(
-                    widget.textItme,
-                    textDirection: TextDirection.rtl,
-                    style: const TextStyle(
-                      color: blackColor,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      fontFamily: 'Amiri',
+                  Flexible(
+                    child: Text(
+                      widget.textItme,
+                      textDirection: TextDirection.rtl,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
+                      style: const TextStyle(
+                        color: blackColor,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Amiri',
+                      ),
                     ),
                   ),
                 ],
