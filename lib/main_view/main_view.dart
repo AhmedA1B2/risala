@@ -1,7 +1,6 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import 'package:risala/custom/custom_bg/custom_bg_of_home.dart';
 import 'package:risala/custom/custom_bg/custom_minecraft_night_bg.dart';
@@ -63,7 +62,6 @@ class _MainViewState extends State<MainView> with RouteAware {
     themeIndex = _safeThemeIndex(sharedPref.getInt('myTheme') ?? themeIndex);
 
     loadAllTranslations();
-    _requestNotificationPermission();
     _reloadFontSettings();
   }
 
@@ -643,13 +641,6 @@ class _MainViewState extends State<MainView> with RouteAware {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) tutorial?.start();
     });
-  }
-
-  Future<void> _requestNotificationPermission() async {
-    final status = await Permission.notification.status;
-    if (!status.isGranted) {
-      await Permission.notification.request();
-    }
   }
 
   String getStreakVideoPath() {

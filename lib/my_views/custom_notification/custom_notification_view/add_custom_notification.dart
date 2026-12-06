@@ -43,12 +43,12 @@ class _AddCustomNotificationState extends State<AddCustomNotification> {
     }
   }
 
-  void savedNotification() {
+  Future<void> savedNotification() async {
     final selectedTime = timeFieldKey.currentState?.selectedTime;
     if (selectedTime == null) return;
 
-    List<int> selectedDays = [];
-    List<int> dayNumbers = [5, 6, 7, 1, 2, 3, 4]; // ترتيب الأيام حسب الأزرار
+    final selectedDays = <int>[];
+    const dayNumbers = [5, 6, 7, 1, 2, 3, 4];
     for (int i = 0; i < 7; i++) {
       if (colorsOfweek[i] == mainColor) {
         selectedDays.add(dayNumbers[i]);
@@ -57,27 +57,61 @@ class _AddCustomNotificationState extends State<AddCustomNotification> {
 
     if (selectedDays.isEmpty) return;
 
-    NotificationService.instance.scheduledNotification(
-      title: controllerOfTitle.text,
-      body: controllerOfBody.text,
-      hour: selectedTime.hour,
-      minute: selectedTime.minute,
-      daysOfWeek: selectedDays,
-    );
+    try {
+      await NotificationService.instance.scheduledNotification(
+        title: controllerOfTitle.text.trim(),
+        body: controllerOfBody.text.trim(),
+        hour: selectedTime.hour,
+        minute: selectedTime.minute,
+        daysOfWeek: selectedDays,
+      );
 
-    controllerOfTitle.clear();
-    controllerOfBody.clear();
-    timeFieldKey.currentState?.controller.clear();
-    timeFieldKey.currentState?.selectedTime = null;
+      if (!mounted) return;
+      controllerOfTitle.clear();
+      controllerOfBody.clear();
+      timeFieldKey.currentState?.controller.clear();
+      timeFieldKey.currentState?.selectedTime = null;
 
-    setState(() {
-      colorsOfweek = List.filled(8, whiteColor);
-    });
+      setState(() {
+        colorsOfweek = List.filled(8, whiteColor);
+      });
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (context) => const MainView()),
-    );
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (context) => const MainView()),
+      );
+    } on NotificationPermissionDeniedException {
+      if (!mounted) return;
+      final language =
+          (sharedPref.getString('selectedValue') ?? 'ar').toLowerCase();
+      final message = language.startsWith('ar')
+          ? 'يرجى السماح للتطبيق بإرسال الإشعارات من إعدادات الجهاز.'
+          : 'Please allow notifications for Risala in your device settings.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    } on NotificationScheduleLimitException {
+      if (!mounted) return;
+      final language =
+          (sharedPref.getString('selectedValue') ?? 'ar').toLowerCase();
+      final message = language.startsWith('ar')
+          ? 'وصل التطبيق إلى الحد الأقصى للتذكيرات المجدولة على iOS. احذف تذكيراً قديماً ثم حاول مجدداً.'
+          : 'The iOS pending-notification limit has been reached. Delete an existing reminder and try again.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      debugPrint('Failed to schedule reminder: $error');
+      final language =
+          (sharedPref.getString('selectedValue') ?? 'ar').toLowerCase();
+      final message = language.startsWith('ar')
+          ? 'تعذر جدولة التذكير. تحقق من صلاحيات الإشعارات والمنبهات ثم حاول مجدداً.'
+          : 'Could not schedule the reminder. Check notification and alarm permissions, then try again.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
   }
 
   @override

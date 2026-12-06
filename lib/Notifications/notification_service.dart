@@ -1,59 +1,60 @@
 import 'dart:io';
+
 import 'package:flutter/cupertino.dart';
-import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:hive/hive.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:risala/Notifications/saved_notification.dart';
 import 'package:risala/main.dart';
 import 'package:risala/models/translation.dart';
 import 'package:risala/translation/translation.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
+import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
+
+class NotificationPermissionDeniedException implements Exception {
+  const NotificationPermissionDeniedException();
+}
+
+class NotificationScheduleLimitException implements Exception {
+  const NotificationScheduleLimitException();
+}
 
 class NotificationService {
   NotificationService._privateConstructor();
+
   static final NotificationService instance =
       NotificationService._privateConstructor();
 
   final FlutterLocalNotificationsPlugin notificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
-  static const String channelId = "weekly_channel_id";
+  static const String channelId = 'weekly_channel_id';
+  static const int _firstManagedNotificationId = 1000000;
+  static const int _maxNotificationId = 2147483647;
+  static const int _iosPendingNotificationLimit = 64;
+
+  bool _initialized = false;
 
   /// ================= INIT =================
   Future<void> init() async {
-    tz.initializeTimeZones(); // تهيئة كافة المناطق
+    if (_initialized) return;
 
-    // 1. جلب اسم المنطقة الخام من النظام (قد يحتوي على تفاصيل زائدة)
-    String rawTimeZoneName = "${await FlutterTimezone.getLocalTimezone()}";
-    String cleanTimeZoneName = 'Africa/Tripoli'; // قيمة افتراضية
+    tz_data.initializeTimeZones();
 
-    // 2. تنظيف النص لاستخراج الاسم القياسي (مثل Africa/Tripoli)
-    // هذا التعبير النمطي يبحث عن أي نص بصيغة "قارة/مدينة"
-    final RegExp regex = RegExp(r'([A-Za-z]+(?:\/[A-Za-z_-]+)+)');
-    final match = regex.firstMatch(rawTimeZoneName);
-
-    if (match != null) {
-      cleanTimeZoneName = match.group(1)!;
-    }
-
-    // 3. تعيين الموقع باستخدام الاسم الصافي داخل كتل try-catch للحماية
     try {
-      tz.setLocalLocation(tz.getLocation(cleanTimeZoneName));
-    } catch (e) {
-      debugPrint("فشل تعيين المنطقة الزمنية: $e");
+      final timezoneInfo = await FlutterTimezone.getLocalTimezone();
+      tz.setLocalLocation(tz.getLocation(timezoneInfo.name));
+    } catch (error) {
+      debugPrint('Could not read device timezone; using Africa/Tripoli: $error');
       tz.setLocalLocation(tz.getLocation('Africa/Tripoli'));
     }
 
-    // 4. إعدادات الإشعارات
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
     const iosSettings = DarwinInitializationSettings(
-      requestSoundPermission: true,
-      requestBadgePermission: true,
-      requestAlertPermission: true,
+      requestSoundPermission: false,
+      requestBadgePermission: false,
+      requestAlertPermission: false,
     );
 
     await notificationsPlugin.initialize(
@@ -61,33 +62,75 @@ class NotificationService {
         android: androidSettings,
         iOS: iosSettings,
       ),
-      onDidReceiveNotificationResponse: (response) {
-        FlutterBackgroundService().invoke("stopAdhan");
-      },
     );
 
-    // 5. إنشاء القناة وطلب الصلاحيات للأندرويد
     if (Platform.isAndroid) {
-      final androidPlugin =
-          notificationsPlugin.resolvePlatformSpecificImplementation<
+      final androidPlugin = notificationsPlugin
+          .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
 
       if (androidPlugin != null) {
-        const AndroidNotificationChannel channel = AndroidNotificationChannel(
+        const channel = AndroidNotificationChannel(
           channelId,
           'Weekly Notifications',
           description: 'Weekly scheduled notifications',
           importance: Importance.max,
         );
         await androidPlugin.createNotificationChannel(channel);
-        await androidPlugin.requestNotificationsPermission();
-        await androidPlugin.requestExactAlarmsPermission();
-      }
-
-      if (await Permission.ignoreBatteryOptimizations.isDenied) {
-        await Permission.ignoreBatteryOptimizations.request();
       }
     }
+
+    _initialized = true;
+  }
+
+  /// Ask only when the user creates their first reminder, not at app startup.
+  Future<bool> _requestRequiredPermissions() async {
+    if (Platform.isIOS) {
+      final iosPlugin = notificationsPlugin
+          .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin>();
+      final granted = await iosPlugin?.requestPermissions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      return granted != false;
+    }
+
+    if (Platform.isAndroid) {
+      final androidPlugin = notificationsPlugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin == null) return false;
+
+      final notificationsGranted =
+          await androidPlugin.requestNotificationsPermission();
+      if (notificationsGranted == false) return false;
+
+      final exactAlarmsGranted =
+          await androidPlugin.requestExactAlarmsPermission();
+      if (exactAlarmsGranted == false) return false;
+    }
+
+    return true;
+  }
+
+  int _allocateReminderId(Box box) {
+    var largestExistingId = 0;
+    for (final key in box.keys) {
+      if (key is int && key > largestExistingId) {
+        largestExistingId = key;
+      }
+    }
+
+    final candidate = largestExistingId < _firstManagedNotificationId
+        ? _firstManagedNotificationId
+        : largestExistingId + 8;
+
+    if (candidate < 0 || candidate + 7 > _maxNotificationId) {
+      throw StateError('No notification identifiers are available.');
+    }
+    return candidate;
   }
 
   /// ================= SCHEDULE =================
@@ -98,87 +141,124 @@ class NotificationService {
     required String title,
     required String body,
   }) async {
-    final now = tz.TZDateTime.now(tz.local);
-    final box = await Hive.openBox("saved_notifications");
+    if (!_initialized) await init();
 
-    // استبدل دالة _generateId بهذا السطر داخل دالة الإدولة:
-    final int mainId = DateTime.now().millisecondsSinceEpoch.remainder(100000);
-
-    final List<String> daysNames = daysOfWeek.map(_dayName).toList();
-
-    for (final day in daysOfWeek) {
-      tz.TZDateTime scheduledDate = tz.TZDateTime(
-        tz.local,
-        now.year,
-        now.month,
-        now.day,
-        hour,
-        minute,
-      );
-
-      while (scheduledDate.weekday != day || scheduledDate.isBefore(now)) {
-        scheduledDate = scheduledDate.add(const Duration(days: 1));
-      }
-
-      final int systemId = mainId + day;
-
-      await notificationsPlugin.zonedSchedule(
-        id: systemId,
-        title: title,
-        body: body,
-        scheduledDate: scheduledDate,
-        notificationDetails: const NotificationDetails(
-          android: AndroidNotificationDetails(
-            channelId,
-            'Weekly Notifications',
-            channelDescription: 'Weekly scheduled notifications',
-            importance: Importance.max,
-            priority: Priority.high,
-            playSound: true,
-            enableVibration: true,
-            fullScreenIntent: true,
-            category: AndroidNotificationCategory.alarm,
-            visibility: NotificationVisibility.public,
-          ),
-          iOS: DarwinNotificationDetails(),
-        ),
-        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      );
+    final validDays = daysOfWeek.toSet().where((day) => day >= 1 && day <= 7).toList()
+      ..sort();
+    if (validDays.isEmpty) {
+      throw ArgumentError('At least one valid weekday is required.');
+    }
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      throw ArgumentError('Invalid reminder time.');
     }
 
-    await box.put(
-      mainId,
-      SavedNotification(
-        id: mainId,
-        title: title,
-        body: body,
-        hour: hour,
-        minute: minute,
-        days: daysNames,
-      ).toMap(),
-    );
+    final permissionsGranted = await _requestRequiredPermissions();
+    if (!permissionsGranted) {
+      throw const NotificationPermissionDeniedException();
+    }
+
+    final box = await Hive.openBox('saved_notifications');
+    final pending = await notificationsPlugin.pendingNotificationRequests();
+
+    // iOS accepts at most 64 pending local notification requests per app.
+    // Do not silently drop or partially schedule a user's weekly reminder.
+    if (Platform.isIOS &&
+        pending.length + validDays.length > _iosPendingNotificationLimit) {
+      throw const NotificationScheduleLimitException();
+    }
+
+    final now = tz.TZDateTime.now(tz.local);
+    final mainId = _allocateReminderId(box);
+    final scheduledIds = <int>[];
+
+    try {
+      for (final day in validDays) {
+        var scheduledDate = tz.TZDateTime(
+          tz.local,
+          now.year,
+          now.month,
+          now.day,
+          hour,
+          minute,
+        );
+
+        while (scheduledDate.weekday != day ||
+            !scheduledDate.isAfter(now)) {
+          scheduledDate = scheduledDate.add(const Duration(days: 1));
+        }
+
+        final systemId = mainId + day;
+        await notificationsPlugin.zonedSchedule(
+          id: systemId,
+          title: title,
+          body: body,
+          scheduledDate: scheduledDate,
+          notificationDetails: const NotificationDetails(
+            android: AndroidNotificationDetails(
+              channelId,
+              'Weekly Notifications',
+              channelDescription: 'Weekly scheduled notifications',
+              importance: Importance.max,
+              priority: Priority.high,
+              playSound: true,
+              enableVibration: true,
+              category: AndroidNotificationCategory.alarm,
+              visibility: NotificationVisibility.public,
+            ),
+            iOS: DarwinNotificationDetails(
+              presentAlert: true,
+              presentBadge: true,
+              presentSound: true,
+            ),
+          ),
+          matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        );
+        scheduledIds.add(systemId);
+      }
+
+      final daysNames = validDays.map(_dayName).toList();
+      await box.put(
+        mainId,
+        SavedNotification(
+          id: mainId,
+          title: title,
+          body: body,
+          hour: hour,
+          minute: minute,
+          days: daysNames,
+        ).toMap(),
+      );
+    } catch (_) {
+      // Roll back any partial schedule so the saved reminder stays all-or-none.
+      for (final id in scheduledIds) {
+        await notificationsPlugin.cancel(id: id);
+      }
+      rethrow;
+    }
   }
 
   /// ================= CANCEL =================
   Future<void> cancelAllNotifications() async {
     await notificationsPlugin.cancelAll();
-    final box = await Hive.openBox("saved_notifications");
+    final box = await Hive.openBox('saved_notifications');
     await box.clear();
   }
 
   Future<void> cancelNotification(int id) async {
-    for (int i = 1; i <= 7; i++) {
-      await notificationsPlugin.cancel(id: id + i);
+    for (var day = 1; day <= 7; day++) {
+      await notificationsPlugin.cancel(id: id + day);
     }
-    final box = await Hive.openBox("saved_notifications");
+    final box = await Hive.openBox('saved_notifications');
     await box.delete(id);
   }
 
   /// ================= GET =================
   Future<List<SavedNotification>> getSavedNotifications() async {
-    final box = await Hive.openBox("saved_notifications");
-    return box.values.map((e) => SavedNotification.fromMap(e)).toList();
+    final box = await Hive.openBox('saved_notifications');
+    return box.values
+        .map((value) => SavedNotification.fromMap(value as Map))
+        .toList();
   }
 
   /// ================= TRANSLATION =================
@@ -187,7 +267,7 @@ class NotificationService {
 
   Future<void> loadAllTranslations() async {
     final list =
-        await loadTranslation(sharedPref.getString("selectedValue") ?? "ar");
+        await loadTranslation(sharedPref.getString('selectedValue') ?? 'ar');
     if (list.isNotEmpty) {
       translation = list.first;
       _isTranslationLoaded = true;
@@ -197,13 +277,13 @@ class NotificationService {
   /// ================= UTILS =================
   String _dayName(int day) {
     const fallback = [
-      "الإثنين",
-      "الثلاثاء",
-      "الأربعاء",
-      "الخميس",
-      "الجمعة",
-      "السبت",
-      "الأحد"
+      'الإثنين',
+      'الثلاثاء',
+      'الأربعاء',
+      'الخميس',
+      'الجمعة',
+      'السبت',
+      'الأحد',
     ];
 
     if (!_isTranslationLoaded || translation == null) {
@@ -226,7 +306,7 @@ class NotificationService {
       case 7:
         return translation!.sunday;
       default:
-        return "";
+        return '';
     }
   }
 }

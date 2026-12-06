@@ -41,6 +41,7 @@ dependencies:
 
   #\
   just_audio: ^0.10.6
+  audio_service: ^0.18.19
   flutter_background_service: ^5.1.0
 
   #\

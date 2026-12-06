@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:audio_service/audio_service.dart';
+import 'package:risala/my_views/quran/quran_service/quran_audio_handler.dart';
 import 'package:hive_flutter/adapters.dart';
 import 'package:risala/Notifications/notification_service.dart';
 import 'package:risala/custom/custom_choose%20_lang/custom_choose_lang_view.dart';
@@ -18,6 +20,14 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Hive.initFlutter();
+  await AudioService.init<QuranAudioHandler>(
+    builder: QuranAudioHandler.new,
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'com.ahmed.risala.audio',
+      androidNotificationChannelName: 'تشغيل القرآن الكريم',
+      androidNotificationOngoing: true,
+    ),
+  );
   await Hive.openBox("saved_notifications");
   await NotificationService.instance.init();
 

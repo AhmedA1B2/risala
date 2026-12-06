@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:risala/my_views/quran/quran_service/quran_audio_handler.dart';
 import 'package:risala/custom/custom_bottom_bar/bottom_bar_animation/bottom_bar_animation2.dart';
 import 'package:risala/custom/custom_loading/custom_loading_screen/custom_loading_screen2.dart';
 import 'package:risala/custom/custom_snack_bar/custom_snack_bar.dart';
@@ -102,7 +103,6 @@ class _QuranViewState extends State<QuranView> {
   String riwoya = sharedPref.getString("riwoya") ?? "hafs";
 
   late StreamSubscription<PlayerState> playerSub1;
-  late StreamSubscription<PlayerState> playerSub2;
   int _savedRetry = 0;
   int _searchRetry = 0;
 
@@ -170,12 +170,6 @@ class _QuranViewState extends State<QuranView> {
       (state) => _handlePlayerState(_audioService.player, state),
       onError: (Object error, StackTrace stack) {
         _handlePlayerError(_audioService.player);
-      },
-    );
-    playerSub2 = _audioService2.player.playerStateStream.listen(
-      (state) => _handlePlayerState(_audioService2.player, state),
-      onError: (Object error, StackTrace stack) {
-        _handlePlayerError(_audioService2.player);
       },
     );
 
@@ -300,9 +294,6 @@ class _QuranViewState extends State<QuranView> {
       try {
         await _audioService.player.stop();
       } catch (_) {}
-      try {
-        await _audioService2.player.stop();
-      } catch (_) {}
     });
     _audioStopQueue = next;
     return next;
@@ -381,6 +372,8 @@ class _QuranViewState extends State<QuranView> {
     required int requestId,
     required AudioPlayer player,
     required String filePath,
+    required String mediaTitle,
+    required String mediaArtist,
   }) {
     final next = _audioStopQueue.then((_) async {
       if (!mounted ||
@@ -389,7 +382,11 @@ class _QuranViewState extends State<QuranView> {
         return;
       }
       try {
-        await player.setFilePath(filePath);
+        await QuranAudioHandler.instance.setFilePath(
+          filePath,
+          title: mediaTitle,
+          artist: mediaArtist,
+        );
       } catch (_) {
         if (mounted &&
             requestId == _playRequestId &&
@@ -436,9 +433,16 @@ class _QuranViewState extends State<QuranView> {
           requestId: requestId,
           player: _audioService.player,
           filePath: localFilePath,
+          mediaTitle: surahName ?? "سورة $requestedSurah",
+          mediaArtist: selectedReciterHafs?.reciterName ?? "رواية حفص",
         );
       } else {
-        await _audioService.playSurah(requestedUrl, requestedSurah);
+        await _audioService.playSurah(
+          requestedUrl,
+          requestedSurah,
+          surahName: surahName,
+          reciterName: selectedReciterHafs?.reciterName,
+        );
       }
     } catch (_) {
       if (!mounted ||
@@ -463,9 +467,16 @@ class _QuranViewState extends State<QuranView> {
           requestId: requestId,
           player: _audioService2.player,
           filePath: localFilePath,
+          mediaTitle: surahName ?? "سورة $requestedSurah",
+          mediaArtist: selectedReciterQaloun?.reciterName ?? "رواية قالون",
         );
       } else {
-        await _audioService2.playSurah(requestedUrl, requestedSurah);
+        await _audioService2.playSurah(
+          requestedUrl,
+          requestedSurah,
+          surahName: surahName,
+          reciterName: selectedReciterQaloun?.reciterName,
+        );
       }
     } catch (_) {
       if (!mounted ||
@@ -484,7 +495,6 @@ class _QuranViewState extends State<QuranView> {
     _savedRetryTimer?.cancel();
     _searchRetryTimer?.cancel();
     playerSub1.cancel();
-    playerSub2.cancel();
     _audioService.dispose();
     _audioService2.dispose();
     _scrollController.dispose();
@@ -1363,7 +1373,14 @@ class _QuranViewState extends State<QuranView> {
           sizeoficonOfMusic = 48;
         });
         _startLoadingWatchdog(player: player, requestId: requestId);
-        await _audioService.playAyah(urlOfReciterHafs, surahNumber, timing);
+        await _audioService.playAyah(
+          urlOfReciterHafs,
+          surahNumber,
+          timing,
+          surahName: surahName,
+          reciterName: selectedReciterHafs?.reciterName,
+          ayahNumber: selectedVerse,
+        );
       } else {
         final timings = await _audioService2
             .fetchAyahTimings(surahNumber)
@@ -1385,7 +1402,13 @@ class _QuranViewState extends State<QuranView> {
           sizeoficonOfMusic = 48;
         });
         _startLoadingWatchdog(player: player, requestId: requestId);
-        await _audioService2.playAyah(surahNumber, timing);
+        await _audioService2.playAyah(
+          surahNumber,
+          timing,
+          surahName: surahName,
+          reciterName: selectedReciterQaloun?.reciterName,
+          ayahNumber: selectedVerse,
+        );
       }
 
       // خدمة حفص قد تعود بعد بدء الصوت لا بعد انتهائه؛ اكتمال المشغل
@@ -1451,7 +1474,13 @@ class _QuranViewState extends State<QuranView> {
       // لا تبدأ مؤقت التحميل هنا؛ خدمة تشغيل الكلمة قد تحتاج إلى جلب بيانات
       // أولية قبل أن يظهر حدث loading من المشغل. عند بدء تحميل المشغل نفسه،
       // سيبدأ المستمع مؤقت الحماية تلقائيًا.
-      await _audioService.playWord(surahNumber, verse, word);
+      await _audioService.playWord(
+        surahNumber,
+        verse,
+        word,
+        surahName: surahName,
+        ayahNumber: verse,
+      );
       if (mounted && requestId == _playRequestId) _finishPlayback(requestId);
     } on TimeoutException {
       if (!mounted || requestId != _playRequestId) return;

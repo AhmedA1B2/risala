@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
+import 'package:risala/my_views/quran/quran_service/quran_audio_handler.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:risala/main.dart';
@@ -16,7 +17,7 @@ class QuranHafsAudioService {
   // Audio Player
   ////////////////////////////////////////////////////////////
 
-  final AudioPlayer player = AudioPlayer();
+  final AudioPlayer player = QuranAudioHandler.instance.player;
   bool get isPlaying => player.playing;
 
   ////////////////////////////////////////////////////////////
@@ -145,14 +146,20 @@ class QuranHafsAudioService {
 
   Future<void> playSurah(
     String urlReciter,
-    int surah,
-  ) async {
+    int surah, {
+    String? surahName,
+    String? reciterName,
+  }) async {
     await _preparePlayer();
 
     final url = "$urlReciter${surah.toString().padLeft(3, '0')}.mp3";
 
     try {
-      await player.setUrl(url);
+      await QuranAudioHandler.instance.setUrl(
+        url,
+        title: surahName?.isNotEmpty == true ? surahName! : "سورة $surah",
+        artist: reciterName?.isNotEmpty == true ? reciterName! : "رواية حفص",
+      );
 
       await player.play();
     } catch (e) {
@@ -248,8 +255,11 @@ class QuranHafsAudioService {
   Future<bool> playAyah(
     String urlReciter,
     int surah,
-    AyahTiming timing,
-  ) async {
+    AyahTiming timing, {
+    String? surahName,
+    String? reciterName,
+    int? ayahNumber,
+  }) async {
     try {
       //////////////////////////////////////////////////////
       // Default Reciter
@@ -290,9 +300,17 @@ class QuranHafsAudioService {
       // Audio Source
       //////////////////////////////////////////////////////
 
+      final mediaItem = QuranAudioHandler.instance.createMediaItem(
+        id: url,
+        title: ayahNumber == null
+            ? (surahName?.isNotEmpty == true ? surahName! : "سورة $surah")
+            : "${surahName?.isNotEmpty == true ? surahName : "سورة $surah"} - الآية $ayahNumber",
+        artist: reciterName?.isNotEmpty == true ? reciterName! : "رواية حفص",
+      );
       final audioSource = ClippingAudioSource(
         child: AudioSource.uri(
           Uri.parse(url),
+          tag: mediaItem,
         ),
         start: Duration(
           milliseconds: timing.startTime,
@@ -306,9 +324,7 @@ class QuranHafsAudioService {
       // Play
       //////////////////////////////////////////////////////
 
-      await player.setAudioSource(
-        audioSource,
-      );
+      await QuranAudioHandler.instance.setSource(audioSource, mediaItem);
 
       await player.seek(Duration.zero);
 
@@ -331,8 +347,10 @@ class QuranHafsAudioService {
   Future<bool> playWord(
     int surah,
     int verse,
-    int position,
-  ) async {
+    int position, {
+    String? surahName,
+    int? ayahNumber,
+  }) async {
     try {
       //////////////////////////////////////////////////////
       // Prepare
@@ -365,8 +383,10 @@ class QuranHafsAudioService {
       // Play
       //////////////////////////////////////////////////////
 
-      await player.setUrl(
+      await QuranAudioHandler.instance.setUrl(
         audioUrl,
+        title: "${surahName?.isNotEmpty == true ? surahName : "سورة $surah"} - الآية ${ayahNumber ?? verse}",
+        artist: "رواية حفص",
       );
 
       await player.play();
@@ -582,10 +602,7 @@ class QuranHafsAudioService {
   ////////////////////////////////////////////////////////////
 
   Future<void> dispose() async {
-    try {
-      await player.stop();
-
-      await player.dispose();
-    } catch (_) {}
+    // The app-wide AudioService owns this player; a screen must not dispose it.
+    _timingsCache.clear();
   }
 }
