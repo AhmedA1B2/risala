@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_compass/flutter_compass.dart';
-import 'package:risala/custom/custom_loading/custom_loading_screen/custom_loading_screen2.dart';
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:risala/main.dart';
 import 'package:risala/models/translation.dart';
 import 'package:risala/translation/translation.dart';
-import 'package:risala/vars/colors.dart';
 
 class QiblaView extends StatefulWidget {
   const QiblaView({super.key});
@@ -367,11 +370,6 @@ class _QiblaViewState extends State<QiblaView> {
     return (_radToDeg(theta) + 360) % 360;
   }
 
-  double _computeRotationRadians(double qiblaBearing, double deviceHeading) {
-    final double difference = (qiblaBearing - deviceHeading + 360) % 360;
-    return _degToRad(difference);
-  }
-
   Future<void> loadAllTranslations() async {
     try {
       final List<Translation> list =
@@ -402,295 +400,361 @@ class _QiblaViewState extends State<QiblaView> {
         : 'الموقع المستخدم';
   }
 
+  bool _wasAligned = false;
+
+  String get _northLabels => appLanguage == 'ar' ? 'شقجغ' : 'NESW';
+
   @override
   Widget build(BuildContext context) {
-    if (translation == null) {
-      if (_isLoading) {
-        return const SafeArea(
-          child: Center(child: CustomLoadingScreen2()),
-        );
-      }
-      return SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.error_outline, color: Colors.red, size: 64),
-                const SizedBox(height: 12),
-                Text(
-                  _errorMessage.isEmpty
-                      ? 'تعذر تحميل إعدادات البوصلة.'
-                      : _errorMessage,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  onPressed: _initialize,
-                  child: const Text('إعادة المحاولة'),
-                ),
-              ],
-            ),
+    return GroundScaffold(
+      title: S.tabQibla,
+      sheet: false,
+      actions: [
+        if (translation != null && !_isLoading)
+          RIconButton(
+            icon: Icons.my_location_rounded,
+            tooltip: S.refreshLocation,
+            onGround: true,
+            onPressed: _checkHardwareAndPermissions,
           ),
-        ),
+      ],
+      body: Padding(
+        padding: EdgeInsets.only(bottom: tabBarInset(context)),
+        child: _buildBody(context),
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    if (_isLoading) return const RLoader(onGround: true);
+
+    final t = translation;
+    if (t == null) {
+      return RStateView(
+        onGround: true,
+        icon: Icons.error_outline_rounded,
+        title: S.loadFailed,
+        body: _errorMessage.isEmpty ? null : _errorMessage,
+        actionLabel: tr.retry,
+        onAction: _initialize,
       );
     }
 
-    if (_isLoading) {
-      return const SafeArea(
-        child: Center(child: CustomLoadingScreen2()),
+    if (!_isSupported || _cachedQibla == null) {
+      return RStateView(
+        onGround: true,
+        icon: _isGpsDisabledError
+            ? Icons.location_off_outlined
+            : Icons.explore_off_outlined,
+        title: _isGpsDisabledError ? t.locationDisabled : t.compassNotSupported,
+        body: _errorMessage,
+        actionLabel: _isGpsDisabledError ? t.openLocationSettings : t.retry,
+        onAction: () async {
+          if (_isGpsDisabledError) {
+            await Geolocator.openLocationSettings();
+          } else {
+            await _checkHardwareAndPermissions();
+          }
+        },
       );
     }
 
-    return SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const SizedBox(height: 20),
-              if (!_isSupported) ...[
-                Icon(
-                  _isGpsDisabledError
-                      ? Icons.location_off
-                      : Icons.error_outline,
-                  color: Colors.red,
-                  size: 80,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  _isGpsDisabledError
-                      ? translation!.locationDisabled
-                      : translation!.compassNotSupported,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: scandColor,
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 40,
-                    vertical: 10,
-                  ),
-                  child: Text(
-                    _errorMessage,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: scandColor, fontSize: 16),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: scandColor,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 30,
-                      vertical: 12,
-                    ),
-                  ),
-                  onPressed: () async {
-                    if (_isGpsDisabledError) {
-                      await Geolocator.openLocationSettings();
-                    } else {
-                      await _checkHardwareAndPermissions();
-                    }
-                  },
-                  child: Text(
-                    _isGpsDisabledError
-                        ? translation!.openLocationSettings
-                        : translation!.retry,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                    ),
-                  ),
-                ),
-              ] else ...[
-                Stack(
-                  alignment: Alignment.center,
+    final p = context.palette;
+    final type = context.type;
+    final qibla = _cachedQibla!;
+
+    return StreamBuilder<CompassEvent>(
+      stream: FlutterCompass.events,
+      builder: (context, snapshot) {
+        final double? heading = snapshot.data?.heading;
+        final bool live = !snapshot.hasError && heading != null;
+
+        // Signed angle between where the phone points and the Qibla.
+        final double delta =
+            live ? ((qibla - heading + 540) % 360) - 180 : 0;
+        final bool aligned = live && delta.abs() <= 3;
+
+        if (aligned && !_wasAligned) HapticFeedback.mediumImpact();
+        _wasAligned = aligned;
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final double size = math.min(
+              constraints.maxWidth - 72 - RSpace.xxl * 2,
+              constraints.maxHeight * 0.52,
+            );
+
+            return SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Container(
-                      width: MediaQuery.of(context).size.width * 0.8,
-                      height: MediaQuery.of(context).size.width * 0.8,
-                      decoration: BoxDecoration(
-                        color: scandColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: dilutionScandColor,
-                          width: 4,
+                    Semantics(
+                      label: '${t.qiblaDirection} ${qibla.toStringAsFixed(0)}°',
+                      child: SizedBox.square(
+                        dimension: size + 72,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            // The dial turns with the phone, so north on the
+                            // dial is north in the room and the Kaaba marker
+                            // stays over the true direction.
+                            Transform.rotate(
+                              angle: live ? -heading * math.pi / 180 : 0,
+                              child: SizedBox.square(
+                                dimension: size,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Positioned.fill(
+                                      child: CustomPaint(
+                                        painter: _DialPainter(
+                                          color: p.onGround,
+                                          labels: _northLabels,
+                                          aligned: aligned,
+                                          fill: p.ground,
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned.fill(
+                                      child: Transform.rotate(
+                                        angle: qibla * math.pi / 180,
+                                        child: Align(
+                                          alignment: Alignment.topCenter,
+                                          child: Transform.translate(
+                                            offset: const Offset(0, -18),
+                                            child: Container(
+                                              width: 44,
+                                              height: 44,
+                                              padding: const EdgeInsets.all(8),
+                                              decoration: BoxDecoration(
+                                                color: p.onGround,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: p.ground,
+                                                  width: 3,
+                                                ),
+                                              ),
+                                              child: Image.asset(
+                                                'assets/images/kaaba.png',
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            // Fixed index mark: the top of the phone. The
+                            // Kaaba marker comes to rest directly under it.
+                            Align(
+                              alignment: Alignment.topCenter,
+                              child: AnimatedContainer(
+                                duration: RMotion.base,
+                                width: 4,
+                                height: 12,
+                                decoration: BoxDecoration(
+                                  color: aligned
+                                      ? p.onGround
+                                      : p.onGround.withValues(alpha: 0.55),
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${qibla.round()}°',
+                                  textScaler: TextScaler.noScaling,
+                                  style: type.display.copyWith(
+                                    fontSize: size * 0.2,
+                                    height: 1.1,
+                                    fontWeight: FontWeight.w400,
+                                    color: p.onGround,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  S.fromNorth,
+                                  style: type.caption
+                                      .copyWith(color: p.onGroundMuted),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
-                      child: const Stack(
-                        alignment: Alignment.center,
+                    ),
+                    const SizedBox(height: RSpace.xxl),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: RSpace.xxxl,
+                      ),
+                      child: Column(
                         children: [
-                          Positioned(
-                            top: 15,
-                            child: Text(
-                              'N',
-                              style: TextStyle(
-                                color: whiteColor,
-                                fontSize: 24,
-                                fontWeight: FontWeight.bold,
-                              ),
+                          AnimatedSwitcher(
+                            duration: RMotion.base,
+                            child: Row(
+                              key: ValueKey(aligned),
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (aligned) ...[
+                                  Icon(
+                                    Icons.check_circle_rounded,
+                                    color: p.onGround,
+                                    size: 22,
+                                  ),
+                                  const SizedBox(width: RSpace.sm),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    !live
+                                        ? t.compassCalibration
+                                        : aligned
+                                            ? S.facingQibla
+                                            : S.turnToQibla,
+                                    textAlign: TextAlign.center,
+                                    style: type.title.copyWith(
+                                      fontSize: 20,
+                                      color: p.onGround,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          Positioned(
-                            right: 15,
-                            child: Text(
-                              'E',
-                              style: TextStyle(
-                                color: whiteColor,
-                                fontSize: 24,
+                          const SizedBox(height: RSpace.md),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _isUsingSavedLocation
+                                    ? Icons.history_rounded
+                                    : Icons.location_on_outlined,
+                                color: p.onGroundMuted,
+                                size: 18,
                               ),
-                            ),
+                              const SizedBox(width: RSpace.xs + 2),
+                              Flexible(
+                                child: Text(
+                                  _lastLocationName.isEmpty
+                                      ? _locationCaption
+                                      : _lastLocationName,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.bodyMuted
+                                      .copyWith(color: p.onGroundMuted),
+                                ),
+                              ),
+                            ],
                           ),
-                          Positioned(
-                            bottom: 15,
-                            child: Text(
-                              'S',
-                              style: TextStyle(
-                                color: whiteColor,
-                                fontSize: 24,
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: 15,
-                            child: Text(
-                              'W',
-                              style: TextStyle(
-                                color: whiteColor,
-                                fontSize: 24,
-                              ),
+                          const SizedBox(height: RSpace.lg),
+                          Text(
+                            t.explanationOfCalibration,
+                            textAlign: TextAlign.center,
+                            style: type.caption.copyWith(
+                              color: p.onGround.withValues(alpha: 0.5),
                             ),
                           ),
                         ],
                       ),
                     ),
-                    StreamBuilder<CompassEvent>(
-                      stream: FlutterCompass.events,
-                      builder: (context, snapshot) {
-                        final double? heading = snapshot.data?.heading;
-                        if (snapshot.hasError ||
-                            heading == null ||
-                            _cachedQibla == null) {
-                          return const Icon(
-                            Icons.navigation,
-                            size: 150,
-                            color: Colors.grey,
-                          );
-                        }
-
-                        final double rotation = _computeRotationRadians(
-                          _cachedQibla!,
-                          heading,
-                        );
-                        return Transform.rotate(
-                          angle: rotation,
-                          child: Icon(
-                            Icons.navigation,
-                            size: 160,
-                            color: mainColor,
-                          ),
-                        );
-                      },
-                    ),
-                    Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(
-                        color: scandColor,
-                        border: Border.all(
-                          color: dilutionScandColor,
-                          width: 5,
-                        ),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
                   ],
                 ),
-                if (_cachedQibla != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 30),
-                    child: Container(
-                      padding: const EdgeInsets.all(15),
-                      decoration: BoxDecoration(
-                        color: scandColor,
-                        borderRadius: BorderRadius.circular(15),
-                        border: Border.all(
-                          color: dilutionScandColor,
-                          width: 2,
-                        ),
-                      ),
-                      child: Text(
-                        '${translation!.qiblaDirection} ${_cachedQibla!.toStringAsFixed(1)}°',
-                        style: const TextStyle(
-                          color: whiteColor,
-                          fontSize: 18,
-                        ),
-                      ),
-                    ),
-                  ),
-                if (_cachedQibla != null)
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      top: 12,
-                      left: 20,
-                      right: 20,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          _isUsingSavedLocation
-                              ? Icons.history
-                              : Icons.location_on_outlined,
-                          color: dilutionScandColor,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            '$_locationCaption: $_lastLocationName',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: scandColor,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-              Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: IconButton(
-                  onPressed: _checkHardwareAndPermissions,
-                  tooltip: translation!.retry,
-                  icon: Stack(
-                    children: [
-                      Icon(
-                        Icons.refresh_rounded,
-                        color: dilutionScandColor,
-                        size: 50,
-                      ),
-                      Icon(
-                        Icons.refresh_rounded,
-                        color: scandColor,
-                        size: 48,
-                      ),
-                    ],
-                  ),
-                ),
               ),
-              const SizedBox(height: 150),
-            ],
-          ),
-        ),
-      ),
+            );
+          },
+        );
+      },
     );
   }
+}
+
+/// Compass face: a tick every 5°, a longer one every 30°, and the four
+/// cardinal letters. It brightens when the phone faces the Qibla.
+class _DialPainter extends CustomPainter {
+  _DialPainter({
+    required this.color,
+    required this.labels,
+    required this.aligned,
+    required this.fill,
+  });
+
+  final Color color;
+  final String labels;
+  final bool aligned;
+  final Color fill;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide / 2;
+
+    canvas.drawCircle(c, r, Paint()..color = fill.withValues(alpha: 0.55));
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = aligned ? 2.4 : 1.2
+        ..color = color.withValues(alpha: aligned ? 1 : 0.35),
+    );
+
+    final tick = Paint()..strokeCap = StrokeCap.round;
+    for (var d = 0; d < 360; d += 5) {
+      final major = d % 30 == 0;
+      final a = (d - 90) * math.pi / 180;
+      final dir = Offset(math.cos(a), math.sin(a));
+      canvas.drawLine(
+        c + dir * (r - 10),
+        c + dir * (r - (major ? 24 : 16)),
+        tick
+          ..strokeWidth = major ? 1.6 : 1
+          ..color = color.withValues(alpha: major ? 0.75 : 0.3),
+      );
+    }
+
+    for (var i = 0; i < 4; i++) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: labels[i],
+          style: TextStyle(
+            fontSize: r * 0.13,
+            fontWeight: i == 0 ? FontWeight.w800 : FontWeight.w500,
+            color: color.withValues(alpha: i == 0 ? 1 : 0.6),
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      canvas.save();
+      canvas.translate(c.dx, c.dy);
+      canvas.rotate(i * math.pi / 2);
+      tp.paint(canvas, Offset(-tp.width / 2, -r + 30));
+      canvas.restore();
+    }
+
+    // Star at the hub, behind the bearing readout.
+    canvas.drawPath(
+      octagramPath(c, r * 0.5),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..strokeJoin = StrokeJoin.round
+        ..color = color.withValues(alpha: 0.18),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_DialPainter old) =>
+      old.color != color ||
+      old.labels != labels ||
+      old.aligned != aligned ||
+      old.fill != fill;
 }

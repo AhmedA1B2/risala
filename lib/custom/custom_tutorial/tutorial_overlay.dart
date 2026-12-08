@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:risala/main.dart';
 
 class TutorialStep {
@@ -7,10 +10,13 @@ class TutorialStep {
   TutorialStep({required this.key, required this.text});
 }
 
+/// First-run coach marks. Each step spotlights one control and explains it;
+/// the reader moves on with Next (or by tapping anywhere) and can leave at
+/// any point with Skip.
 class TutorialOverlay {
   final BuildContext context;
   final List<TutorialStep> steps;
-  final Color overlayColor;
+  final VoidCallback? onFinished;
 
   int _currentStep = 0;
   OverlayEntry? _entry;
@@ -18,25 +24,29 @@ class TutorialOverlay {
   TutorialOverlay({
     required this.context,
     required this.steps,
-    this.overlayColor = const Color.fromRGBO(0, 0, 0, 0.75),
+    this.onFinished,
   });
+
+  bool get isShowing => _entry != null;
 
   void start() => _showStep();
 
   void _showStep() {
     _clearEntry();
     if (_currentStep >= steps.length) {
-      _remove();
+      _finish();
       return;
     }
 
+    final step = _currentStep;
     _entry = OverlayEntry(
-      builder: (context) => _TutorialAnimatedView(
-        step: steps[_currentStep],
-        stepIndex: _currentStep,
+      builder: (_) => _TutorialView(
+        key: ValueKey(step),
+        step: steps[step],
+        stepIndex: step,
         totalSteps: steps.length,
-        overlayColor: overlayColor,
-        onSkip: _remove,
+        onNext: next,
+        onSkip: _finish,
       ),
     );
 
@@ -44,15 +54,19 @@ class TutorialOverlay {
   }
 
   void next() {
+    if (_entry == null) return;
     _currentStep++;
     _showStep();
   }
 
-  void _remove() {
+  void _finish() {
     _clearEntry();
     _currentStep = 0;
-    sharedPref.setBool("oldUser", true);
+    sharedPref.setBool('oldUser', true);
+    onFinished?.call();
   }
+
+  void dispose() => _clearEntry();
 
   void _clearEntry() {
     _entry?.remove();
@@ -60,72 +74,52 @@ class TutorialOverlay {
   }
 }
 
-// الكليبر المسؤول عن "ثقب" الخلفية بحواف دائرية
-class _HoleClipper extends CustomClipper<Path> {
-  final Rect rect;
-  _HoleClipper(this.rect);
+class _SpotlightPainter extends CustomPainter {
+  _SpotlightPainter({required this.hole, required this.scrim});
+
+  final RRect hole;
+  final Color scrim;
 
   @override
-  Path getClip(Size size) {
-    return Path()
-      ..addRect(Rect.fromLTWH(0, 0, size.width, size.height))
-      ..addRRect(RRect.fromRectAndRadius(
-          rect.inflate(4), const Radius.circular(12))) // حواف دائرية للثقب
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..addRect(Offset.zero & size)
+      ..addRRect(hole)
       ..fillType = PathFillType.evenOdd;
+    canvas.drawPath(path, Paint()..color = scrim);
   }
 
   @override
-  bool shouldReclip(_HoleClipper oldClipper) => oldClipper.rect != rect;
+  bool shouldRepaint(_SpotlightPainter old) =>
+      old.hole != hole || old.scrim != scrim;
 }
 
-class _TutorialAnimatedView extends StatefulWidget {
-  final TutorialStep step;
-  final int stepIndex;
-  final int totalSteps;
-  final Color overlayColor;
-  final VoidCallback onSkip;
-
-  const _TutorialAnimatedView({
+class _TutorialView extends StatefulWidget {
+  const _TutorialView({
+    super.key,
     required this.step,
     required this.stepIndex,
     required this.totalSteps,
-    required this.overlayColor,
+    required this.onNext,
     required this.onSkip,
   });
 
+  final TutorialStep step;
+  final int stepIndex;
+  final int totalSteps;
+  final VoidCallback onNext;
+  final VoidCallback onSkip;
+
   @override
-  State<_TutorialAnimatedView> createState() => _TutorialAnimatedViewState();
+  State<_TutorialView> createState() => _TutorialViewState();
 }
 
-class _TutorialAnimatedViewState extends State<_TutorialAnimatedView>
+class _TutorialViewState extends State<_TutorialView>
     with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _opacityAnimation;
-  late Animation<Offset> _slideAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 500),
-    );
-
-    _opacityAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOut,
-    );
-
-    _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.1), // يبدأ من الأسفل قليلاً
-      end: Offset.zero,
-    ).animate(CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutQuart, // أنيميشن احترافي وسلس جداً
-    ));
-
-    _controller.forward();
-  }
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: RMotion.slow,
+  )..forward();
 
   @override
   void dispose() {
@@ -135,110 +129,121 @@ class _TutorialAnimatedViewState extends State<_TutorialAnimatedView>
 
   @override
   Widget build(BuildContext context) {
-    final renderBox =
+    final box =
         widget.step.key.currentContext?.findRenderObject() as RenderBox?;
-    if (renderBox == null) return const SizedBox.shrink();
+    final screen = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
 
-    final offset = renderBox.localToGlobal(Offset.zero);
-    final rect = offset & renderBox.size;
-    final screenSize = MediaQuery.of(context).size;
-    bool showAbove = rect.center.dy > screenSize.height * 0.5;
+    // If the target is not on screen, still explain it in the middle.
+    final Rect rect = (box != null && box.attached && box.hasSize)
+        ? (box.localToGlobal(Offset.zero) & box.size)
+        : Rect.fromCenter(
+            center: screen.center(Offset.zero),
+            width: 0,
+            height: 0,
+          );
+    final bool hasTarget = rect.width > 0;
+    final bool above = rect.center.dy > screen.height * 0.5;
+    final bool last = widget.stepIndex == widget.totalSteps - 1;
 
-    return Stack(
-      children: [
-        // 1. الخلفية المعتمة مع "ثقب" دائري الحواف يسمح بمرور اللمس
-        FadeTransition(
-          opacity: _opacityAnimation,
-          child: ClipPath(
-            clipper: _HoleClipper(rect),
-            child: Container(color: widget.overlayColor),
-          ),
-        ),
+    final fade = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
+    final p = context.palette;
+    final t = context.type;
 
-        // 2. المحتوى (نص التعليمات)
-        Positioned(
-          top: showAbove ? null : rect.bottom + 25,
-          bottom: showAbove ? (screenSize.height - rect.top) + 25 : null,
-          left: 20,
-          right: 20,
-          child: SlideTransition(
-            position: _slideAnimation,
-            child: FadeTransition(
-              opacity: _opacityAnimation,
-              child: _buildTextBubble(),
-            ),
-          ),
-        ),
-
-        // 3. زر التخطي
-        Positioned(
-          top: MediaQuery.of(context).padding.top + 10,
-          right: 20,
-          child: FadeTransition(
-            opacity: _opacityAnimation,
-            child: Material(
-              color: Colors.transparent,
-              child: TextButton(
-                onPressed: widget.onSkip,
-                child:
-                    const Text("تخطي", style: TextStyle(color: Colors.white70)),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTextBubble() {
     return Material(
-      color: Colors.transparent,
-      child: Center(
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20), // حواف دائرية أنيقة
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.1),
-                blurRadius: 20,
-                offset: const Offset(0, 10),
-              )
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                widget.step.text,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.black87,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.5,
+      type: MaterialType.transparency,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onNext,
+              child: FadeTransition(
+                opacity: fade,
+                child: CustomPaint(
+                  painter: _SpotlightPainter(
+                    scrim: Colors.black.withValues(alpha: 0.72),
+                    hole: hasTarget
+                        ? RRect.fromRectAndRadius(
+                            rect.inflate(6),
+                            const Radius.circular(RRadius.md),
+                          )
+                        : RRect.zero,
+                  ),
                 ),
               ),
-              const SizedBox(height: 12),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.blue.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(20),
+            ),
+          ),
+          Positioned(
+            left: RSpace.gutter,
+            right: RSpace.gutter,
+            top: !hasTarget
+                ? screen.height * 0.36
+                : (above ? null : rect.bottom + RSpace.xl),
+            bottom: hasTarget && above
+                ? screen.height - rect.top + RSpace.xl
+                : null,
+            child: FadeTransition(
+              opacity: fade,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(0, above ? 0.06 : -0.06),
+                  end: Offset.zero,
+                ).animate(
+                  CurvedAnimation(parent: _controller, curve: RMotion.curve),
                 ),
-                child: Text(
-                  "خطوة ${widget.stepIndex + 1} من ${widget.totalSteps}",
-                  style: const TextStyle(
-                      color: Colors.blue,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(
+                    RSpace.xl,
+                    RSpace.xl,
+                    RSpace.xl,
+                    RSpace.md,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surfaceRaised,
+                    borderRadius: BorderRadius.circular(RRadius.lg),
+                    border: Border.all(color: p.line),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(widget.step.text, style: t.body),
+                      const SizedBox(height: RSpace.md),
+                      Row(
+                        children: [
+                          Text(
+                            S.stepOf(widget.stepIndex + 1, widget.totalSteps),
+                            style: t.caption,
+                          ),
+                          const Spacer(),
+                          RButton(
+                            label: last ? S.done : S.next,
+                            onPressed: widget.onNext,
+                            expand: false,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ],
+            ),
           ),
-        ),
+          if (!last)
+            PositionedDirectional(
+              top: padding.top + RSpace.xs,
+              end: RSpace.md,
+              child: FadeTransition(
+                opacity: fade,
+                child: TextButton(
+                  onPressed: widget.onSkip,
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  child: Text(S.skip),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

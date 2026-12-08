@@ -1,15 +1,66 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:risala/main.dart';
-import 'package:risala/models/translation.dart';
-import 'package:risala/my_views/sabhuh/custom/custom_sabhuh_item.dart';
-import 'package:risala/my_views/sabhuh/custom/sabhuh_circle_column.dart';
 import 'package:risala/my_views/sabhuh/service/click_sound_service.dart';
 import 'package:risala/translation/translation.dart';
-import 'package:risala/vars/colors.dart';
 
+/// One round of a tasbih.
+const int _beads = 33;
+
+typedef _Category = ({String id, String label, IconData icon});
+
+List<_Category> _categories() => [
+      (id: 'tsbyh', label: tr.tasbihAndDhikr, icon: Icons.blur_circular_rounded),
+      (id: 'sbah', label: tr.morning, icon: Icons.wb_sunny_outlined),
+      (id: 'msaa', label: tr.evening, icon: Icons.nights_stay_outlined),
+      (id: 'slah', label: tr.prayerTime, icon: Icons.front_hand_outlined),
+      (id: 'noom', label: tr.sleep, icon: Icons.bedtime_outlined),
+      (id: 'estyqad', label: tr.wakingUp, icon: Icons.alarm_rounded),
+      (id: 'adan', label: tr.adhan, icon: Icons.campaign_outlined),
+      (id: 'msjed', label: tr.mosque, icon: Icons.mosque_outlined),
+      (id: 'wdoa', label: tr.ablution, icon: Icons.water_drop_outlined),
+      (id: 'mnzl', label: tr.homePlace, icon: Icons.home_outlined),
+      (id: 'khla', label: tr.restroom, icon: Icons.wc_rounded),
+      (id: 'taam', label: tr.food, icon: Icons.restaurant_rounded),
+    ];
+
+Future<List<Map<String, dynamic>>> _loadCategory(String category) async {
+  final decoded = jsonDecode(
+    await rootBundle.loadString('assets/json/adhkar/$category.json'),
+  );
+  if (decoded is! List) {
+    throw const FormatException('Adhkar JSON must contain a list.');
+  }
+  return [
+    for (final item in decoded)
+      if (item is Map) Map<String, dynamic>.from(item),
+  ];
+}
+
+String _text(Map<String, dynamic> item, String field, String fallbackField) {
+  final value = item[field];
+  if (value is String && value.trim().isNotEmpty) return value;
+  final fallback = item[fallbackField];
+  return fallback is String ? fallback : '';
+}
+
+String _dhikrTitle(Map<String, dynamic> dhikr) =>
+    _text(dhikr, appLanguage == 'ar' ? 'arabic' : appLanguage, 'arabic');
+
+String _dhikrExplanation(Map<String, dynamic> dhikr) => _text(
+      dhikr,
+      appLanguage == 'ar' ? 'explanationar' : 'explanation$appLanguage',
+      'explanationar',
+    );
+
+/// The Tasbih tab. The whole screen is the button: tap anywhere to count,
+/// and a ring of 33 beads shows how far through the round you are.
 class SabhuhView extends StatefulWidget {
   const SabhuhView({super.key});
 
@@ -17,632 +68,474 @@ class SabhuhView extends StatefulWidget {
   State<SabhuhView> createState() => _SabhuhViewState();
 }
 
-class _SabhuhViewState extends State<SabhuhView> {
+class _SabhuhViewState extends State<SabhuhView>
+    with SingleTickerProviderStateMixin {
   int counter = sharedPref.getInt('sabhuhConter') ?? 0;
-  bool isTap = false;
-  bool showAdhkarView = false;
-  bool isLoadingAdhkar = false;
-
-  String? adhkarError;
-  List<Map<String, dynamic>> adhkarList = [];
   Map<String, dynamic>? selectedDhikr;
-  Translation? translation;
+  bool _loading = true;
+  bool _failed = false;
 
-  // Used to ignore old results when the user changes category quickly.
-  int _adhkarLoadRequest = 0;
-  int _categorySelectionRequest = 0;
-
-  int inOutColor = -1;
-
-  final List<Color> inColor = List<Color>.filled(5, dilutionScandColor);
-  final List<Color> outColor = List<Color>.filled(5, dilutionScandColor);
-
-  String get _selectedLanguage => sharedPref.getString('selectedValue') ?? 'ar';
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: RMotion.base,
+  );
 
   @override
   void initState() {
     super.initState();
-    _syncIndicatorColorsWithCounter();
-    loadAdhkar();
-    loadAllTranslations();
+    _loadSelected();
   }
 
-  Future<void> loadAdhkar({String? category}) async {
-    final int requestId = ++_adhkarLoadRequest;
-    final String categoryToLoad =
-        category ?? sharedPref.getString('myDhkar') ?? 'tsbyh';
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
 
-    if (mounted) {
-      setState(() {
-        isLoadingAdhkar = true;
-        adhkarError = null;
-        selectedDhikr = null;
-      });
-    }
-
+  Future<void> _loadSelected() async {
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
     try {
-      final String response = await rootBundle.loadString(
-        'assets/json/adhkar/$categoryToLoad.json',
+      final data = await _loadCategory(
+        sharedPref.getString('myDhkar') ?? 'tsbyh',
       );
-      final dynamic decoded = jsonDecode(response);
-
-      if (decoded is! List) {
-        throw const FormatException('Adhkar JSON must contain a list.');
-      }
-
-      final List<Map<String, dynamic>> data = [];
-      for (final dynamic item in decoded) {
-        if (item is! Map) {
-          throw const FormatException('An adhkar item is not a JSON object.');
-        }
-        data.add(Map<String, dynamic>.from(item));
-      }
-
-      final String? savedDhikr = sharedPref.getString('selectedDhikrText');
-      Map<String, dynamic>? nextSelectedDhikr;
-
-      if (savedDhikr != null && savedDhikr.isNotEmpty) {
+      final saved = sharedPref.getString('selectedDhikrText');
+      Map<String, dynamic>? next;
+      if (saved != null && saved.isNotEmpty) {
         for (final item in data) {
-          if (item['arabic'] == savedDhikr) {
-            nextSelectedDhikr = item;
+          if (item['arabic'] == saved) {
+            next = item;
             break;
           }
         }
       }
-
-      nextSelectedDhikr ??= data.isNotEmpty ? data.first : null;
-
-      if (!mounted || requestId != _adhkarLoadRequest) return;
-
+      next ??= data.isNotEmpty ? data.first : null;
+      if (!mounted) return;
       setState(() {
-        adhkarList = data;
-        selectedDhikr = nextSelectedDhikr;
-        isLoadingAdhkar = false;
-        adhkarError = null;
+        selectedDhikr = next;
+        _loading = false;
       });
-    } catch (error, stackTrace) {
-      debugPrint('Failed to load adhkar ($categoryToLoad): $error');
-      debugPrintStack(stackTrace: stackTrace);
-
-      if (!mounted || requestId != _adhkarLoadRequest) return;
-
+    } catch (error) {
+      debugPrint('Failed to load adhkar: $error');
+      if (!mounted) return;
       setState(() {
-        adhkarList = [];
-        selectedDhikr = null;
-        isLoadingAdhkar = false;
-        adhkarError = 'تعذر تحميل الأذكار. حاول مرة أخرى.';
+        _loading = false;
+        _failed = true;
       });
     }
   }
 
-  Future<void> loadAllTranslations() async {
-    try {
-      final list = await loadTranslation(_selectedLanguage);
-
-      if (!mounted || list.isEmpty) return;
-
-      setState(() {
-        translation = list.first;
-      });
-    } catch (error, stackTrace) {
-      debugPrint('Failed to load Sabhuh translations: $error');
-      debugPrintStack(stackTrace: stackTrace);
+  void _increment() {
+    setState(() => counter++);
+    sharedPref.setInt('sabhuhConter', counter);
+    ClickSoundService().play();
+    // A firmer tap marks the end of each round of 33.
+    if (counter % _beads == 0) {
+      HapticFeedback.heavyImpact();
+    } else {
+      HapticFeedback.lightImpact();
     }
+    _pulse.forward(from: 0);
   }
 
-  String _getMapText(
-    Map<String, dynamic> item,
-    String field, {
-    required String fallbackField,
-  }) {
-    final dynamic value = item[field];
-    if (value is String && value.trim().isNotEmpty) {
-      return value;
-    }
-
-    final dynamic fallback = item[fallbackField];
-    return fallback is String ? fallback : '';
-  }
-
-  String _dhikrTitle(Map<String, dynamic> dhikr) {
-    final String field =
-        _selectedLanguage == 'ar' ? 'arabic' : _selectedLanguage;
-
-    return _getMapText(dhikr, field, fallbackField: 'arabic');
-  }
-
-  String _dhikrExplanation(Map<String, dynamic> dhikr) {
-    final String field = _selectedLanguage == 'ar'
-        ? 'explanationar'
-        : 'explanation$_selectedLanguage';
-
-    return _getMapText(dhikr, field, fallbackField: 'explanationar');
-  }
-
-  String _textOrFallback(String? value, String fallback) {
-    if (value == null || value.trim().isEmpty) return fallback;
-    return value;
-  }
-
-  void _resetIndicatorColors() {
-    inOutColor = -1;
-    for (int i = 0; i < inColor.length; i++) {
-      inColor[i] = dilutionScandColor;
-      outColor[i] = dilutionScandColor;
-    }
-  }
-
-  // Restore the five indicators to the same state they would have after the
-  // saved number of taps, rather than showing all indicators as inactive.
-  void _syncIndicatorColorsWithCounter() {
-    _resetIndicatorColors();
-    if (counter <= 0) return;
-
-    inOutColor = (counter - 1) % inColor.length;
-
-    for (int i = 0; i < inColor.length; i++) {
-      final int firstVisit = i + 1;
-      if (counter < firstVisit) continue;
-
-      final int visitCount = 1 + ((counter - firstVisit) ~/ inColor.length);
-      if (visitCount.isOdd) {
-        inColor[i] = scandColor;
-      }
-    }
-  }
-
-  void _resetCounter() {
-    setState(() {
-      counter = 0;
-      _resetIndicatorColors();
-    });
-
+  void _reset() {
+    if (counter == 0) return;
+    HapticFeedback.mediumImpact();
+    setState(() => counter = 0);
     sharedPref.setInt('sabhuhConter', 0);
   }
 
-  void _incrementCounter() {
+  Future<void> _changeDhikr() async {
+    final picked = await showRisalaSheet<({String category, Map<String, dynamic> dhikr})>(
+      context: context,
+      title: tr.adhkar,
+      expand: true,
+      builder: (ctx) => _AdhkarPicker(
+        selectedArabic: selectedDhikr?['arabic'] as String?,
+      ),
+    );
+    if (picked == null || !mounted) return;
+
+    final arabic = picked.dhikr['arabic'];
     setState(() {
-      counter++;
-
-      inOutColor = (inOutColor + 1) % inColor.length;
-      inColor[inOutColor] =
-          inColor[inOutColor] == scandColor ? dilutionScandColor : scandColor;
-    });
-
-    sharedPref.setInt('sabhuhConter', counter);
-    ClickSoundService().play();
-  }
-
-  Future<void> _openCategory(String category) async {
-    final int selectionRequest = ++_categorySelectionRequest;
-
-    // Invalidate a previous category load immediately.
-    _adhkarLoadRequest++;
-
-    setState(() {
-      isTap = true;
-      isLoadingAdhkar = true;
-      adhkarError = null;
-      selectedDhikr = null;
-    });
-
-    await sharedPref.setString('myDhkar', category);
-    if (!mounted || selectionRequest != _categorySelectionRequest) return;
-
-    await loadAdhkar(category: category);
-  }
-
-  Future<void> _selectDhikr(Map<String, dynamic> dhikr) async {
-    final dynamic arabicValue = dhikr['arabic'];
-    final String arabicText = arabicValue is String ? arabicValue : '';
-
-    setState(() {
-      selectedDhikr = dhikr;
-      showAdhkarView = false;
-      isTap = false;
+      selectedDhikr = picked.dhikr;
       counter = 0;
-      _resetIndicatorColors();
     });
-
-    // Save both values so the selected dhikr and reset counter survive restart.
-    await sharedPref.setString('selectedDhikrText', arabicText);
+    // Saved together so the dhikr and its fresh count survive a restart.
+    await sharedPref.setString('myDhkar', picked.category);
+    await sharedPref.setString(
+      'selectedDhikrText',
+      arabic is String ? arabic : '',
+    );
     await sharedPref.setInt('sabhuhConter', 0);
-  }
-
-  Widget _buildCategoryItem({
-    required String? text,
-    required String fallback,
-    required String category,
-  }) {
-    return CustomSabhuhItem(
-      text: _textOrFallback(text, fallback),
-      onTap: () => _openCategory(category),
-    );
-  }
-
-  Widget _buildAdhkarContent() {
-    if (isLoadingAdhkar) {
-      return Center(
-        child: CircularProgressIndicator(color: scandColor),
-      );
-    }
-
-    if (adhkarError != null && isTap) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                adhkarError!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: blackColor, fontSize: 16),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => loadAdhkar(),
-                child: const Text('إعادة المحاولة'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (isTap) {
-      if (adhkarList.isEmpty) {
-        return const Center(
-          child: Text(
-            'لا توجد أذكار في هذا القسم.',
-            style: TextStyle(color: blackColor, fontSize: 16),
-          ),
-        );
-      }
-
-      return ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        itemCount: adhkarList.length,
-        separatorBuilder: (context, index) => const Divider(height: 1),
-        itemBuilder: (context, index) {
-          final dhikr = adhkarList[index];
-
-          return ListTile(
-            title: Text(
-              _dhikrTitle(dhikr),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 22,
-                color: blackColor,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            onTap: () => _selectDhikr(dhikr),
-          );
-        },
-      );
-    }
-
-    return GridView.count(
-      padding: const EdgeInsets.all(8),
-      crossAxisCount: 2,
-      childAspectRatio: 1.5,
-      children: [
-        _buildCategoryItem(
-          text: translation?.morning,
-          fallback: 'الصباح',
-          category: 'sbah',
-        ),
-        _buildCategoryItem(
-          text: translation?.evening,
-          fallback: 'المساء',
-          category: 'msaa',
-        ),
-        _buildCategoryItem(
-          text: translation?.prayerTime,
-          fallback: 'الصلاة',
-          category: 'slah',
-        ),
-        _buildCategoryItem(
-          text: translation?.sleep,
-          fallback: 'النوم',
-          category: 'noom',
-        ),
-        _buildCategoryItem(
-          text: translation?.tasbihAndDhikr,
-          fallback: 'تسبيح وذكر',
-          category: 'tsbyh',
-        ),
-        _buildCategoryItem(
-          text: translation?.wakingUp,
-          fallback: 'الاستيقاظ',
-          category: 'estyqad',
-        ),
-        _buildCategoryItem(
-          text: translation?.adhan,
-          fallback: 'الأذان',
-          category: 'adan',
-        ),
-        _buildCategoryItem(
-          text: translation?.mosque,
-          fallback: 'المسجد',
-          category: 'msjed',
-        ),
-        _buildCategoryItem(
-          text: translation?.ablution,
-          fallback: 'الوضوء',
-          category: 'wdoa',
-        ),
-        _buildCategoryItem(
-          text: translation?.homePlace,
-          fallback: 'المنزل',
-          category: 'mnzl',
-        ),
-        _buildCategoryItem(
-          text: translation?.restroom,
-          fallback: 'الخلاء',
-          category: 'khla',
-        ),
-        _buildCategoryItem(
-          text: translation?.food,
-          fallback: 'الطعام',
-          category: 'taam',
-        ),
-      ],
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final String adhkarTitle = _textOrFallback(
-      translation?.adhkar,
-      'الأذكار',
+    final p = context.palette;
+    final t = context.type;
+    final dhikr = selectedDhikr;
+    final inRound = counter % _beads;
+    final filled = (counter > 0 && inRound == 0) ? _beads : inRound;
+
+    return GroundScaffold(
+      title: S.tabTasbih,
+      sheet: false,
+      actions: [
+        RIconButton(
+          icon: Icons.restart_alt_rounded,
+          tooltip: S.reset,
+          onGround: true,
+          onPressed: counter == 0 ? null : _reset,
+        ),
+      ],
+      body: Padding(
+        padding: EdgeInsets.only(bottom: tabBarInset(context)),
+        child: _loading
+            ? const RLoader(onGround: true)
+            : _failed
+                ? RStateView(
+                    onGround: true,
+                    icon: Icons.error_outline_rounded,
+                    title: S.loadFailed,
+                    actionLabel: tr.retry,
+                    onAction: _loadSelected,
+                  )
+                : Column(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          label: '${S.tapToCount}. $counter',
+                          child: InkWell(
+                            onTap: _increment,
+                            splashColor: p.onGround.withValues(alpha: 0.06),
+                            highlightColor: Colors.transparent,
+                            child: LayoutBuilder(
+                              builder: (context, c) {
+                                final ring = math.min(
+                                  c.maxWidth * 0.66,
+                                  c.maxHeight * 0.5,
+                                );
+                                return Column(
+                                  children: [
+                                    Expanded(
+                                      child: Center(
+                                        child: SingleChildScrollView(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: RSpace.xxxl,
+                                            vertical: RSpace.sm,
+                                          ),
+                                          child: dhikr == null
+                                              ? const SizedBox.shrink()
+                                              : Column(
+                                                  children: [
+                                                    Text(
+                                                      _dhikrTitle(dhikr),
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      style: t.display.copyWith(
+                                                        color: p.onGround,
+                                                        fontSize: _dhikrTitle(
+                                                                        dhikr)
+                                                                    .length >
+                                                                60
+                                                            ? 22
+                                                            : 30,
+                                                        height: 1.6,
+                                                      ),
+                                                    ),
+                                                    if (_dhikrExplanation(dhikr)
+                                                        .isNotEmpty) ...[
+                                                      const SizedBox(
+                                                        height: RSpace.sm,
+                                                      ),
+                                                      Text(
+                                                        _dhikrExplanation(
+                                                          dhikr,
+                                                        ),
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        style: t.bodyMuted
+                                                            .copyWith(
+                                                          color:
+                                                              p.onGroundMuted,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                    ScaleTransition(
+                                      scale: Tween<double>(
+                                        begin: 0.965,
+                                        end: 1,
+                                      ).animate(
+                                        CurvedAnimation(
+                                          parent: _pulse,
+                                          curve: Curves.easeOutBack,
+                                        ),
+                                      ),
+                                      child: SizedBox.square(
+                                        dimension: ring,
+                                        child: CustomPaint(
+                                          painter: _BeadRingPainter(
+                                            filled: filled,
+                                            color: p.onGround,
+                                          ),
+                                          child: Center(
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                FittedBox(
+                                                  child: Text(
+                                                    '$counter',
+                                                    textScaler:
+                                                        TextScaler.noScaling,
+                                                    style: TextStyle(
+                                                      fontSize: ring * 0.3,
+                                                      height: 1.1,
+                                                      fontWeight:
+                                                          FontWeight.w300,
+                                                      color: p.onGround,
+                                                      fontFeatures: const [
+                                                        FontFeature
+                                                            .tabularFigures(),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                                Text(
+                                                  '$filled / $_beads',
+                                                  style: t.numeral.copyWith(
+                                                    color: p.onGroundMuted,
+                                                  ),
+                                                ),
+                                                if (counter >= _beads)
+                                                  Text(
+                                                    S.rounds(
+                                                      counter ~/ _beads,
+                                                    ),
+                                                    style: t.caption.copyWith(
+                                                      color: p.onGroundMuted,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: RSpace.lg,
+                                      ),
+                                      child: Text(
+                                        S.tapToCount,
+                                        style: t.caption.copyWith(
+                                          color: p.onGround
+                                              .withValues(alpha: 0.5),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          RSpace.gutter,
+                          0,
+                          RSpace.gutter,
+                          RSpace.lg,
+                        ),
+                        child: RButton(
+                          label: S.changeDhikr,
+                          icon: Icons.menu_book_outlined,
+                          kind: RButtonKind.secondary,
+                          onGround: true,
+                          onPressed: _changeDhikr,
+                        ),
+                      ),
+                    ],
+                  ),
+      ),
+    );
+  }
+}
+
+/// 33 beads on a circle; the ones already counted are lit.
+class _BeadRingPainter extends CustomPainter {
+  _BeadRingPainter({required this.filled, required this.color});
+
+  final int filled;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide / 2 - 8;
+    final beadRadius = math.max(3.0, r * 0.045);
+
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = color.withValues(alpha: 0.14),
     );
 
-    return SafeArea(
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  // Main counter card.
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 50),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: scandColor,
-                        border: Border.all(
-                          color: dilutionScandColor,
-                          width: 2,
-                        ),
-                        borderRadius: BorderRadius.circular(24),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Colors.black38,
-                            blurRadius: 12,
-                            offset: Offset(0, 6),
-                          ),
-                        ],
-                      ),
+    for (var i = 0; i < _beads; i++) {
+      final a = -math.pi / 2 + i * 2 * math.pi / _beads;
+      final pt = c + Offset(math.cos(a), math.sin(a)) * r;
+      final lit = i < filled;
+      canvas.drawCircle(
+        pt,
+        lit ? beadRadius : beadRadius * 0.72,
+        Paint()..color = lit ? color : color.withValues(alpha: 0.28),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BeadRingPainter old) =>
+      old.filled != filled || old.color != color;
+}
+
+/// Two steps inside one sheet: pick a category, then a dhikr.
+class _AdhkarPicker extends StatefulWidget {
+  const _AdhkarPicker({required this.selectedArabic});
+
+  final String? selectedArabic;
+
+  @override
+  State<_AdhkarPicker> createState() => _AdhkarPickerState();
+}
+
+class _AdhkarPickerState extends State<_AdhkarPicker> {
+  _Category? _category;
+  Future<List<Map<String, dynamic>>>? _items;
+
+  void _open(_Category category) {
+    setState(() {
+      _category = category;
+      _items = _loadCategory(category.id);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final t = context.type;
+    final category = _category;
+
+    if (category == null) {
+      final all = _categories();
+      return ListView.separated(
+        padding: const EdgeInsets.only(bottom: RSpace.xxl),
+        itemCount: all.length,
+        separatorBuilder: (_, __) => const RDivider(indent: 60),
+        itemBuilder: (_, i) => RRow(
+          title: all[i].label,
+          icon: all[i].icon,
+          selected: all[i].id == (sharedPref.getString('myDhkar') ?? 'tsbyh'),
+          trailing: const SizedBox.shrink(),
+          chevron: true,
+          onTap: () => _open(all[i]),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: RSpace.sm),
+            child: TextButton.icon(
+              onPressed: () => setState(() => _category = null),
+              icon: const Icon(Icons.arrow_back_rounded, size: 18),
+              label: Text(category.label),
+            ),
+          ),
+        ),
+        Expanded(
+          child: FutureBuilder<List<Map<String, dynamic>>>(
+            future: _items,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const RLoader();
+              }
+              if (snapshot.hasError) {
+                return RStateView(
+                  icon: Icons.error_outline_rounded,
+                  title: S.loadFailed,
+                  actionLabel: tr.retry,
+                  onAction: () => _open(category),
+                );
+              }
+              final items = snapshot.data ?? const [];
+              if (items.isEmpty) {
+                return RStateView(
+                  icon: Icons.inbox_outlined,
+                  title: S.emptyCategory,
+                );
+              }
+              return ListView.separated(
+                padding: const EdgeInsets.only(bottom: RSpace.xxl),
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const RDivider(),
+                itemBuilder: (_, i) {
+                  final dhikr = items[i];
+                  final selected = dhikr['arabic'] == widget.selectedArabic;
+                  return InkWell(
+                    onTap: () => Navigator.of(context).pop(
+                      (category: category.id, dhikr: dhikr),
+                    ),
+                    child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        vertical: 15,
-                        horizontal: 24,
+                        horizontal: RSpace.gutter,
+                        vertical: RSpace.lg,
                       ),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            '$counter',
-                            style: const TextStyle(
-                              color: whiteColor,
-                              fontSize: 48,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(width: 20),
-                          IconButton(
-                            onPressed: _resetCounter,
-                            icon: const Icon(
-                              Icons.restart_alt_rounded,
-                              size: 48,
-                              color: whiteColor,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  // Selected dhikr card.
-                  if (selectedDhikr != null)
-                    Container(
-                      margin: const EdgeInsets.symmetric(
-                        vertical: 20,
-                        horizontal: 35,
-                      ),
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: mainColor,
-                        borderRadius: BorderRadius.circular(28),
-                        border: Border.all(color: scandColor, width: 3),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Colors.black26,
-                            blurRadius: 10,
-                            offset: Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            _dhikrTitle(selectedDhikr!),
-                            style: TextStyle(
-                              color: scandColor,
-                              fontSize: 36,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            _dhikrExplanation(selectedDhikr!),
-                            style: TextStyle(
-                              color: dilutionScandColor,
-                              fontSize: 18,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                      ),
-                    ),
-                  const SizedBox(height: 160),
-                ],
-              ),
-            ),
-          ),
-
-          // Counter increment button.
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 80,
-            child: Center(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  width: MediaQuery.of(context).size.width * 0.7,
-                  decoration: BoxDecoration(
-                    color: scandColor,
-                    border: Border.all(
-                      color: dilutionScandColor,
-                      width: 2,
-                    ),
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: const [
-                      BoxShadow(
-                        blurRadius: 8,
-                        color: Colors.black38,
-                        offset: Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: IconButton(
-                    onPressed: _incrementCounter,
-                    icon: const Icon(
-                      Icons.add,
-                      size: 56,
-                      color: whiteColor,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          SabhuhCircleColumn(
-            inColor: inColor,
-            outColor: outColor,
-          ),
-
-          // Adhkar dialog backdrop and content.
-          if (showAdhkarView) ...[
-            const Positioned.fill(
-              child: ModalBarrier(
-                color: Colors.black54,
-                dismissible: false,
-              ),
-            ),
-            Positioned.fill(
-              child: Center(
-                child: FractionallySizedBox(
-                  widthFactor: 0.9,
-                  heightFactor: 0.9,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(24),
-                      child: Container(
-                        decoration: const BoxDecoration(
-                          color: whiteColor,
-                        ),
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Text(
-                                adhkarTitle,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.bold,
-                                  color: blackColor,
-                                ),
+                          Expanded(
+                            child: Text(
+                              _dhikrTitle(dhikr),
+                              maxLines: 4,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.prose.copyWith(
+                                fontSize: 19,
+                                height: 1.8,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
                               ),
                             ),
-                            const Divider(height: 1),
-                            Expanded(child: _buildAdhkarContent()),
+                          ),
+                          if (selected) ...[
+                            const SizedBox(width: RSpace.md),
+                            Icon(Icons.check_rounded, color: p.accent),
                           ],
-                        ),
+                        ],
                       ),
                     ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-
-          // Adhkar open/close button. It remains above the dialog barrier.
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOut,
-            top: showAdhkarView ? 10 : 40,
-            right: showAdhkarView ? 25 : 16,
-            child: GestureDetector(
-              onTap: () {
-                setState(() {
-                  isTap = false;
-                  showAdhkarView = !showAdhkarView;
-                });
-              },
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: dilutionScandColor,
-                      width: 2,
-                    ),
-                    color: scandColor,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Colors.black38,
-                        blurRadius: 8,
-                        offset: Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    showAdhkarView ? '×' : adhkarTitle,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: whiteColor,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+                  );
+                },
+              );
+            },
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

@@ -1,15 +1,27 @@
-import 'package:flutter/material.dart';
-import 'package:risala/Notifications/notification_service.dart';
-import 'package:risala/main.dart';
-import 'package:risala/main_view/main_view.dart';
-import 'package:risala/models/translation.dart';
-import 'package:risala/my_views/custom_notification/custom/custom_button_icon.dart';
-import 'package:risala/my_views/custom_notification/custom/custom_button_text.dart';
-import 'package:risala/my_views/custom_notification/custom/custom_text_field.dart';
-import 'package:risala/my_views/custom_notification/custom/custom_time_field.dart';
-import 'package:risala/translation/translation.dart';
-import 'package:risala/vars/colors.dart';
+import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:risala/Notifications/notification_service.dart';
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
+import 'package:risala/translation/translation.dart';
+
+/// Opens the "new reminder" sheet. Resolves to true once one was saved.
+Future<bool?> showAddReminderSheet(BuildContext context) {
+  return showRisalaSheet<bool>(
+    context: context,
+    title: S.newReminder,
+    expand: true,
+    builder: (_) => const AddCustomNotification(),
+  );
+}
+
+/// A reminder needs three things: a time, a title and the days it repeats.
+/// The time starts at now and the days at "every day", so the common case
+/// is: type a title, save.
 class AddCustomNotification extends StatefulWidget {
   const AddCustomNotification({super.key});
 
@@ -18,203 +30,333 @@ class AddCustomNotification extends StatefulWidget {
 }
 
 class _AddCustomNotificationState extends State<AddCustomNotification> {
-  TextEditingController controllerOfTitle = TextEditingController();
-  TextEditingController controllerOfBody = TextEditingController();
+  final TextEditingController controllerOfTitle = TextEditingController();
+  final TextEditingController controllerOfBody = TextEditingController();
 
-  List<Color> colorsOfweek = List.filled(8, whiteColor);
-  final GlobalKey<CustomTimeFieldState> timeFieldKey =
-      GlobalKey<CustomTimeFieldState>();
-  bool titleIsEmpty = false;
+  // Week starts on Friday here; values are DateTime weekday numbers.
+  static const List<int> _dayNumbers = [5, 6, 7, 1, 2, 3, 4];
 
-  Translation? translation;
+  TimeOfDay _time = TimeOfDay.now();
+  final Set<int> _days = {..._dayNumbers};
+  String? _titleError;
+  String? _dayError;
+  bool _saving = false;
+
+  // iOS will not store a reminder until notifications are allowed.
+  bool _blocked = false;
+
+  List<String> get _dayLabels => [
+        tr.friday,
+        tr.saturday,
+        tr.sunday,
+        tr.monday,
+        tr.tuesday,
+        tr.wednesday,
+        tr.thursday,
+      ];
 
   @override
-  void initState() {
-    super.initState();
-    loadAllTranslations();
+  void dispose() {
+    controllerOfTitle.dispose();
+    controllerOfBody.dispose();
+    super.dispose();
   }
 
-  Future<void> loadAllTranslations() async {
-    final list = await loadTranslation(sharedPref.getString("selectedValue"));
-    if (list.isNotEmpty) {
-      setState(() {
-        translation = list.first;
-      });
-    }
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(context: context, initialTime: _time);
+    if (picked != null && mounted) setState(() => _time = picked);
   }
 
-  void savedNotification() {
-    final selectedTime = timeFieldKey.currentState?.selectedTime;
-    if (selectedTime == null) return;
-
-    List<int> selectedDays = [];
-    List<int> dayNumbers = [5, 6, 7, 1, 2, 3, 4]; // ترتيب الأيام حسب الأزرار
-    for (int i = 0; i < 7; i++) {
-      if (colorsOfweek[i] == mainColor) {
-        selectedDays.add(dayNumbers[i]);
-      }
-    }
-
-    if (selectedDays.isEmpty) return;
-
-    NotificationService.instance.scheduledNotification(
-      title: controllerOfTitle.text,
-      body: controllerOfBody.text,
-      hour: selectedTime.hour,
-      minute: selectedTime.minute,
-      daysOfWeek: selectedDays,
-    );
-
-    controllerOfTitle.clear();
-    controllerOfBody.clear();
-    timeFieldKey.currentState?.controller.clear();
-    timeFieldKey.currentState?.selectedTime = null;
-
+  void _toggleDay(int day) {
+    HapticFeedback.selectionClick();
     setState(() {
-      colorsOfweek = List.filled(8, whiteColor);
+      _days.contains(day) ? _days.remove(day) : _days.add(day);
+      _dayError = null;
     });
+  }
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (context) => const MainView()),
-    );
+  void _toggleAll() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_days.length == 7) {
+        _days.clear();
+      } else {
+        _days.addAll(_dayNumbers);
+      }
+      _dayError = null;
+    });
+  }
+
+  Future<void> _save() async {
+    final title = controllerOfTitle.text.trim();
+    setState(() {
+      _titleError = title.isEmpty ? S.titleRequired : null;
+      _dayError = _days.isEmpty ? S.dayRequired : null;
+    });
+    if (_titleError != null || _dayError != null) return;
+
+    setState(() => _saving = true);
+    try {
+      // Asked here, where the reason is obvious.
+      final service = NotificationService.instance;
+      await service.requestPermissions();
+      if (Platform.isIOS && !await service.areNotificationsAllowed()) {
+        // Refused earlier: only the Settings app can change it now, so say
+        // that instead of failing silently.
+        if (mounted) {
+          setState(() {
+            _saving = false;
+            _blocked = true;
+          });
+        }
+        return;
+      }
+      if (mounted && _blocked) setState(() => _blocked = false);
+      await NotificationService.instance.scheduledNotification(
+        title: title,
+        body: controllerOfBody.text.trim(),
+        hour: _time.hour,
+        minute: _time.minute,
+        daysOfWeek: [
+          for (final d in _dayNumbers)
+            if (_days.contains(d)) d,
+        ],
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      debugPrint('Failed to schedule reminder: $e');
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showRisalaSnack(context, S.loadFailed);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    // حل مشكلة الـ Null: إذا كانت البيانات لم تُحمل بعد، نعرض مؤشر تحميل
-    if (translation == null) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
-    }
+    final p = context.palette;
+    final t = context.type;
+    final labels = _dayLabels;
 
-    return Padding(
-      padding: const EdgeInsets.all(12.0),
-      child: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(
+              RSpace.gutter,
+              RSpace.sm,
+              RSpace.gutter,
+              RSpace.xl,
+            ),
             children: [
-              _buildDayButton(
-                  0,
-                  translation!.friday.isNotEmpty
-                      ? translation!.friday
-                      : 'الجمعة'),
-              _buildDayButton(
-                  1,
-                  translation!.saturday.isNotEmpty
-                      ? translation!.saturday
-                      : 'السبت'),
-              _buildDayButton(
-                  2,
-                  translation!.sunday.isNotEmpty
-                      ? translation!.sunday
-                      : 'الأحد'),
-              _buildDayButton(
-                  3,
-                  translation!.monday.isNotEmpty
-                      ? translation!.monday
-                      : 'الإثنين'),
-              _buildDayButton(
-                  4,
-                  translation!.tuesday.isNotEmpty
-                      ? translation!.tuesday
-                      : 'الثلاثاء'),
-              _buildDayButton(
-                  5,
-                  translation!.wednesday.isNotEmpty
-                      ? translation!.wednesday
-                      : 'الأربعاء'),
-              _buildDayButton(
-                  6,
-                  translation!.thursday.isNotEmpty
-                      ? translation!.thursday
-                      : 'الخميس'),
-
-              // زر "الكل" له منطق خاص لتغيير حالة جميع الأيام
-              CustomButtonText(
-                color: colorsOfweek[7],
-                onPressed: () {
-                  setState(() {
-                    colorsOfweek[7] =
-                        colorsOfweek[7] == whiteColor ? mainColor : whiteColor;
-                    for (int i = 0; i < 7; i++) {
-                      colorsOfweek[i] = colorsOfweek[7];
-                    }
-                  });
-                },
-                text: translation!.all.isNotEmpty ? translation!.all : 'الكل',
+              Semantics(
+                button: true,
+                label: '${tr.chooseTime}: ${S.time(_time.hour, _time.minute)}',
+                excludeSemantics: true,
+                child: Material(
+                  color: p.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(RRadius.md),
+                    side: BorderSide(color: p.line),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: _pickTime,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: RSpace.lg,
+                        vertical: RSpace.lg,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(tr.time, style: t.caption),
+                                Text(
+                                  S.time(_time.hour, _time.minute),
+                                  style: t.numeral.copyWith(
+                                    fontSize: 40,
+                                    fontWeight: FontWeight.w300,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.schedule_rounded, color: p.accent),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
+              const SizedBox(height: RSpace.xl),
+              Text(S.reminderTitle, style: t.label),
+              const SizedBox(height: RSpace.sm),
+              TextField(
+                controller: controllerOfTitle,
+                maxLength: 18,
+                textInputAction: TextInputAction.next,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (_) {
+                  if (_titleError != null) setState(() => _titleError = null);
+                },
+                decoration: InputDecoration(
+                  hintText: tr.addNotificationTitle,
+                  errorText: _titleError,
+                  fillColor: p.surface,
+                ),
+              ),
+              const SizedBox(height: RSpace.sm),
+              Text(S.reminderMessage, style: t.label),
+              const SizedBox(height: RSpace.sm),
+              TextField(
+                controller: controllerOfBody,
+                minLines: 1,
+                maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  hintText: tr.addNotificationBody,
+                  fillColor: p.surface,
+                ),
+              ),
+              const SizedBox(height: RSpace.xl),
+              Text(S.repeatOn, style: t.label),
+              const SizedBox(height: RSpace.md),
+              Wrap(
+                spacing: RSpace.sm,
+                runSpacing: RSpace.sm,
+                children: [
+                  _DayChip(
+                    label: S.everyDay,
+                    selected: _days.length == 7,
+                    onTap: _toggleAll,
+                  ),
+                  for (var i = 0; i < 7; i++)
+                    _DayChip(
+                      label: labels[i],
+                      selected: _days.contains(_dayNumbers[i]),
+                      onTap: () => _toggleDay(_dayNumbers[i]),
+                    ),
+                ],
+              ),
+              if (_dayError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: RSpace.sm),
+                  child: Text(
+                    _dayError!,
+                    style: t.caption.copyWith(color: p.dangerColor),
+                  ),
+                ),
             ],
           ),
-          const SizedBox(height: 32),
-          CustomTimeField(
-            key: timeFieldKey,
-            hintText: translation!.chooseTime.isNotEmpty
-                ? translation!.chooseTime
-                : "اختر الوقت",
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: p.line)),
           ),
-          const SizedBox(height: 16),
-          CustomTextField(
-            autofocus: titleIsEmpty ? true : false,
-            hintText: translation!.addNotificationTitle.isNotEmpty
-                ? translation!.addNotificationTitle
-                : 'اضف عنوانا للاشعار',
-            controller: controllerOfTitle,
-            maxLength: 18,
-            hintStyle: titleIsEmpty
-                ? const TextStyle(
-                    color: Colors.red, fontWeight: FontWeight.bold)
-                : null,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              RSpace.gutter,
+              RSpace.md,
+              RSpace.gutter,
+              MediaQuery.paddingOf(context).bottom + RSpace.md,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_blocked)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: RSpace.sm),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.notifications_off_outlined,
+                          color: p.dangerColor,
+                          size: 20,
+                        ),
+                        const SizedBox(width: RSpace.sm),
+                        Expanded(
+                          child: Text(
+                            S.notificationsOff,
+                            style: t.caption.copyWith(color: p.ink),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: openAppSettings,
+                          child: Text(S.enable),
+                        ),
+                      ],
+                    ),
+                  ),
+                RButton(
+                  label: S.saveReminder,
+                  loading: _saving,
+                  onPressed: _save,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
-          CustomTextField(
-            autofocus: false,
-            hintText: translation!.addNotificationBody.isNotEmpty
-                ? translation!.addNotificationBody
-                : 'اضف نص الاشعار',
-            controller: controllerOfBody,
-          ),
-          const SizedBox(height: 16),
-          CustomButtonIcon(
-            bgColor: scandColor,
-            iconColor: mainColor,
-            iconData: Icons.add_alert_outlined,
-            size: 42,
-            onPressed: () {
-              if (controllerOfTitle.toString() != "" &&
-                  controllerOfTitle.toString() != " " &&
-                  controllerOfTitle.text != "" &&
-                  controllerOfTitle.text != " " &&
-                  controllerOfTitle.text.isNotEmpty) {
-                savedNotification();
-              } else {
-                setState(() {
-                  titleIsEmpty = true;
-                });
-              }
-            },
-          ),
-          const SizedBox(height: 100),
-        ],
-      ),
+        ),
+      ],
     );
   }
+}
 
-  // دالة مساعدة لتقليل تكرار الكود في أزرار الأيام
-  Widget _buildDayButton(int index, String label) {
-    return CustomButtonText(
-      color: colorsOfweek[index],
-      onPressed: () {
-        setState(() {
-          colorsOfweek[index] =
-              colorsOfweek[index] == whiteColor ? mainColor : whiteColor;
-        });
-      },
-      text: label,
+class _DayChip extends StatelessWidget {
+  const _DayChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        // Tinted rather than solid: Save stays the only filled block here.
+        color: selected ? p.highlight : p.surface,
+        shape: StadiumBorder(
+          side: BorderSide(color: selected ? p.accent : p.line),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44, minWidth: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: RSpace.lg,
+                vertical: RSpace.sm,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (selected) ...[
+                    Icon(Icons.check_rounded, size: 16, color: p.accent),
+                    const SizedBox(width: RSpace.xs),
+                  ],
+                  Text(
+                    label,
+                    style: context.type.label.copyWith(
+                      color: selected ? p.ink : p.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

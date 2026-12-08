@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:risala/vars/colors.dart';
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:video_player/video_player.dart';
 import 'package:vibration/vibration.dart';
 
@@ -90,7 +92,7 @@ class _MyVideoPlayerState extends State<MyVideoPlayer> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: whiteColor,
+      backgroundColor: context.palette.ground,
       body: Stack(
         children: [
           FutureBuilder(
@@ -116,26 +118,12 @@ class _MyVideoPlayerState extends State<MyVideoPlayer> {
           if (showContinueButton)
             Align(
               alignment: Alignment.bottomCenter,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 50),
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.orange,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 40, vertical: 15),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(30),
-                    ),
-                  ),
+              child: SafeArea(
+                minimum: const EdgeInsets.all(RSpace.xxl),
+                child: RButton(
+                  label: S.continueLabel,
+                  onGround: true,
                   onPressed: widget.onFinished,
-                  child: const Text(
-                    "متابعة",
-                    style: TextStyle(
-                      fontSize: 18,
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
                 ),
               ),
             ),

@@ -4,25 +4,19 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:risala/custom/custom_bottom_bar/bottom_bar_animation/bottom_bar_animation2.dart';
-import 'package:risala/custom/custom_loading/custom_loading_screen/custom_loading_screen2.dart';
-import 'package:risala/custom/custom_snack_bar/custom_snack_bar.dart';
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:risala/main.dart';
-import 'package:risala/main_view/main_view.dart';
 import 'package:risala/models/reciters/hafs/reciters_hafs.dart';
 import 'package:risala/models/reciters/qaloun/reciters_qaloun.dart';
+import 'package:risala/models/sura.dart';
 import 'package:risala/models/tafsir.dart';
-import 'package:risala/models/translation.dart';
-import 'package:risala/my_views/quran/custom/custom_app_bar.dart';
-import 'package:risala/my_views/quran/custom/custom_copysave_button.dart';
-import 'package:risala/my_views/quran/custom/custom_surah_name.dart';
 import 'package:risala/my_views/quran/custom/custom_surah_page.dart';
 import 'package:risala/my_views/quran/custom/custom_surah_page_for_ss.dart';
 import 'package:risala/my_views/quran/quran_service/quran_audio_service/hafs/quran_hafs_audio_service.dart';
 import 'package:risala/my_views/quran/quran_service/quran_audio_service/qaloun/quran_qaloun_audio_service.dart';
 import 'package:risala/translation/translation.dart';
-import 'package:risala/vars/colors.dart';
-import 'package:risala/vars/texts.dart';
 
 enum _PlaybackKind { none, surah, ayah, word }
 
@@ -68,8 +62,8 @@ class _QuranViewState extends State<QuranView> {
 
   double? positionsOfMusic;
   double? sizeoficonOfMusic;
-  String onOff = '';
-  Translation? translation;
+  String onOff = tr.turnOn;
+  List<Surah> _index = const [];
   bool isPlayingAyah = false;
 
   List<RecitersHafs> recitersHafs = [];
@@ -190,9 +184,9 @@ class _QuranViewState extends State<QuranView> {
 
   Future<void> _initializeView() async {
     await Future.wait<void>([
-      loadAllTranslations(),
       loadSurahName(),
       loadData(),
+      _loadIndex(),
     ]);
     if (mounted) await checkDownloaded();
   }
@@ -329,7 +323,7 @@ class _QuranViewState extends State<QuranView> {
       sizeoficonOfMusic = null;
       iconData = Icons.play_arrow;
       iconDataPause = Icons.pause_rounded;
-      onOff = translation?.turnOn ?? "تشغيل";
+      onOff = tr.turnOn;
     });
   }
 
@@ -355,7 +349,7 @@ class _QuranViewState extends State<QuranView> {
         sizeoficonOfMusic = null;
         iconData = Icons.play_arrow;
         iconDataPause = Icons.pause_rounded;
-        onOff = translation?.turnOn ?? "تشغيل";
+        onOff = tr.turnOn;
       });
     }
     await _stopBothPlayersSafely();
@@ -488,6 +482,7 @@ class _QuranViewState extends State<QuranView> {
     _audioService.dispose();
     _audioService2.dispose();
     _scrollController.dispose();
+    _titleVisible.dispose();
     super.dispose();
   }
 
@@ -583,25 +578,6 @@ class _QuranViewState extends State<QuranView> {
         .toList();
   }
 
-  Future<void> loadAllTranslations() async {
-    try {
-      final list = await loadTranslation(
-        sharedPref.getString("selectedValue") ?? "ar",
-      );
-      if (!mounted) return;
-      setState(() {
-        translation = list.isNotEmpty ? list.first : null;
-        onOff = translation?.turnOn ?? "تشغيل";
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        translation = null;
-        onOff = "تشغيل";
-      });
-    }
-  }
-
   Future<void> saveMyAya(int verse, int surah, String savedSurahName) async {
     try {
       await sharedPref.setInt('ayasaved', verse);
@@ -609,7 +585,7 @@ class _QuranViewState extends State<QuranView> {
       await sharedPref.setString('namesaved', savedSurahName);
     } catch (_) {
       if (!mounted) return;
-      _showGeneralSnackBar("تعذر حفظ الآية، يرجى المحاولة مرة أخرى");
+      _showGeneralSnackBar(S.loadFailed);
       return;
     }
 
@@ -617,30 +593,32 @@ class _QuranViewState extends State<QuranView> {
     setState(() {
       ayasaved = verse;
       surahsaved = surah;
-      highlightedVerse = null;
-      highlightedWord = null;
-      highlightedWordVerse = null;
     });
 
-    _showGeneralSnackBar(
-      translation != null && translation!.saved.isNotEmpty
-          ? translation!.saved
-          : "تم الحفظ",
-    );
+    _showGeneralSnackBar(tr.saved, icon: Icons.bookmark_added_rounded);
   }
 
-  void _showGeneralSnackBar(String message) {
+  void _showGeneralSnackBar(String message, {IconData? icon}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: CustomSnackBar(text: message),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-        ),
-      );
+    showRisalaSnack(context, message, icon: icon);
   }
+
+  Future<void> _loadIndex() async {
+    try {
+      final list = await loadSurahIndex();
+      if (mounted) setState(() => _index = list);
+    } catch (_) {
+      // The header simply shows less detail without the index.
+    }
+  }
+
+  void _showNoInternetSnackBar() =>
+      _showGeneralSnackBar(S.noInternet, icon: Icons.wifi_off_rounded);
+
+  void _showWeakInternetSnackBar() => _showGeneralSnackBar(
+        S.audioFailed,
+        icon: Icons.signal_wifi_bad_rounded,
+      );
 
   void goToSavedVerse() {
     if (!mounted || _savedRetry >= 10) return;
@@ -722,241 +700,44 @@ class _QuranViewState extends State<QuranView> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Stack(
-        children: [
-          ListView(
-            controller: _scrollController,
-            padding: EdgeInsets.zero,
-            children: [
-              CustomAppBar(
-                isitplay: isitplay || _isPreparingMainPlayback,
-                topButton: riwoya == "hafs"
-                    ? _buildReciterHafsDropdown()
-                    : _buildReciterQalounDropdown(),
-                surahName: surahName ?? "",
-                iconData: iconData,
-                iconDataPause: iconDataPause,
-                onOff: onOff,
-                onPressed: riwoya == "hafs"
-                    ? _handleMainHafsPlayButton
-                    : _handleMainQalounPlayButton,
-                onPressedPause: riwoya == "hafs"
-                    ? _handlePauseHafsButton
-                    : _handlePauseQalounButton,
-              ),
-              CustomSurahName(surahName: surahName ?? ""),
-              widget.x != 0
-                  ? CustomSurahPageForSs(
-                      surahNumber: surahNumber,
-                      selectedVerse: highlightedVerse,
-                      onVerseContext: (verseNum, ctx) =>
-                          verseContexts[verseNum] = ctx,
-                      selectedWordKey: highlightedWord != null &&
-                              highlightedWordVerse != null
-                          ? "$highlightedWordVerse-$highlightedWord"
-                          : null,
-                      onVerseSelected: (verse) => setState(() {
-                        highlightedVerse = verse;
-                        highlightedWord = null;
-                        highlightedWordVerse = null;
-                      }),
-                      onWordSelected: _handleWordSelected,
-                    )
-                  : CustomSurahPage(
-                      surahNumber: surahNumber,
-                      selectedVerse: highlightedVerse,
-                      onVerseContext: (verseNum, ctx) =>
-                          verseContexts[verseNum] = ctx,
-                      selectedWordKey: highlightedWord != null &&
-                              highlightedWordVerse != null
-                          ? "$highlightedWordVerse-$highlightedWord"
-                          : null,
-                      onVerseSelected: (verse) => setState(() {
-                        highlightedVerse = verse;
-                        highlightedWord = null;
-                        highlightedWordVerse = null;
-                      }),
-                      onWordSelected: _handleWordSelected,
-                    ),
-              _buildNextSurahButton(),
-              const SizedBox(height: 80)
-            ],
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: SafeArea(
-              top: false,
-              child: riwoya == "hafs"
-                  ? _buildHafsBottomActionBars()
-                  : _buildQalounBottomActionBars(),
-            ),
-          ),
-          highlightedVerse == null && highlightedWord == null
-              ? Positioned(
-                  bottom: 12,
-                  right: 12,
-                  child: SafeArea(
-                    child: Card(
-                      color: scandColor,
-                      margin: const EdgeInsets.all(8),
-                      child: IconButton(
-                        icon: isDownloading
-                            ? SizedBox(
-                                width: 36,
-                                height: 36,
-                                child: CircularProgressIndicator(
-                                  value: downloadProgress,
-                                  color: mainColor,
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : Icon(
-                                isDownloaded
-                                    ? Icons.check_circle
-                                    : Icons.download,
-                                color: mainColor,
-                                size: 36,
-                              ),
-                        onPressed: isDownloaded || isDownloading
-                            ? null
-                            : _downloadCurrentSurah,
-                      ),
-                    ),
-                  ),
-                )
-              : const SizedBox(),
-          _buildTafsirOverlay(),
 
-          //if (highlightedVerse != null)
-          //  const CustomCopysaveButton(
-          //    bottom: 180,
-          //    icon: Icons.image,
-          //  ),
+  // ---------------------------------------------------------------------
+  // Selection
+  // ---------------------------------------------------------------------
 
-          if (highlightedVerse != null)
-            CustomCopysaveButton(
-              bottom: 120,
-              icon: Icons.copy,
-              onTap: () => copySelectedVerse(),
-            ),
-          if (isloading) const IgnorePointer(child: CustomLoadingScreen2()),
-        ],
-      ),
-    );
+  bool _hintSeen = sharedPref.getBool('verseHintSeen') ?? false;
+
+  // Decided once per visit, so the page does not jump when the hint is used.
+  late final bool _showHint = !_hintSeen;
+  final ValueNotifier<bool> _titleVisible = ValueNotifier<bool>(false);
+
+  Surah? get _surah {
+    for (final s in _index) {
+      if (s.number == surahNumber) return s;
+    }
+    return null;
   }
 
-  Widget _buildReciterHafsDropdown() {
-    return Container(
-      width: 120,
-      decoration: BoxDecoration(
-        color: whiteColor,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: DropdownButton<RecitersHafs>(
-        isExpanded: true,
-        menuWidth: 240,
-        value: selectedReciterHafs,
-        hint: Text(
-          sharedPref.getInt("numOfReciter") != null
-              ? "القارئ ${sharedPref.getInt("numOfReciter")}"
-              : "القارئ",
-          overflow: TextOverflow.ellipsis,
-        ),
-        items: recitersHafs
-            .map((reciter) => DropdownMenuItem<RecitersHafs>(
-                  value: reciter,
-                  child: Text(
-                    reciter.reciterName,
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                ))
-            .toList(),
-        onChanged: recitersHafs.isEmpty
-            ? null
-            : (value) async {
-                if (value == null) return;
-                if (_playbackKind != _PlaybackKind.none ||
-                    _isPreparingMainPlayback) {
-                  await _stopPlayback();
-                }
-                if (!mounted) return;
-                setState(() {
-                  selectedReciterHafs = value;
-                  urlOfReciterHafs = value.urlReciter;
-                  idOfReciterHafs = value.id;
-                  isDownloaded = false;
-                });
-                _audioService.clearTimingsCache();
-                await sharedPref.setString(
-                    "urlOfReciterHafs", value.urlReciter);
-                await sharedPref.setInt("idOfReciter", value.id);
-                await sharedPref.setInt("numOfReciter", value.number);
-                if (mounted) await checkDownloaded();
-              },
-      ),
-    );
+  void _markHintSeen() {
+    if (_hintSeen) return;
+    _hintSeen = true;
+    sharedPref.setBool('verseHintSeen', true);
   }
 
-  Widget _buildReciterQalounDropdown() {
-    return Container(
-      width: 120,
-      decoration: BoxDecoration(
-        color: whiteColor,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: DropdownButton<RecitersQaloun>(
-        isExpanded: true,
-        menuWidth: 240,
-        value: selectedReciterQaloun,
-        hint: Text(
-          sharedPref.getInt("numOfReciterQaloun") != null
-              ? "القارئ ${sharedPref.getInt("numOfReciterQaloun")}"
-              : "القارئ",
-          overflow: TextOverflow.ellipsis,
-        ),
-        items: recitersQaloun
-            .map((reciter) => DropdownMenuItem<RecitersQaloun>(
-                  value: reciter,
-                  child: Text(
-                    reciter.reciterName,
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                ))
-            .toList(),
-        onChanged: recitersQaloun.isEmpty
-            ? null
-            : (value) async {
-                if (value == null) return;
-                if (_playbackKind != _PlaybackKind.none ||
-                    _isPreparingMainPlayback) {
-                  await _stopPlayback();
-                }
-                if (!mounted) return;
-                setState(() {
-                  selectedReciterQaloun = value;
-                  urlOfReciterQaloun = value.urlReciter;
-                  idOfReciterQaloun = value.id;
-                  isDownloaded = false;
-                });
-                await sharedPref.setString(
-                    "urlOfReciterQaloun", value.urlReciter);
-                await sharedPref.setString("idOfReciterQaloun", value.id);
-                await sharedPref.setInt("numOfReciterQaloun", value.number);
-                if (mounted) await checkDownloaded();
-              },
-      ),
-    );
+  void _selectVerse(int? verse) {
+    if (verse != null) {
+      _markHintSeen();
+      HapticFeedback.selectionClick();
+    }
+    setState(() {
+      highlightedVerse = verse;
+      highlightedWord = null;
+      highlightedWordVerse = null;
+    });
   }
 
+  /// A tapped word selects its verse and is remembered, so the action bar
+  /// can offer both "listen to the verse" and "listen to this word".
   void _handleWordSelected(String wordKey) {
     if (wordKey.isEmpty) {
       setState(() {
@@ -970,69 +751,537 @@ class _QuranViewState extends State<QuranView> {
     final verse = int.tryParse(parts[0]);
     final word = int.tryParse(parts[1]);
     if (verse == null || word == null || verse < 1 || word < 1) return;
+
+    _markHintSeen();
+    HapticFeedback.selectionClick();
     setState(() {
+      highlightedVerse = verse;
       highlightedWordVerse = verse;
       highlightedWord = word;
-      highlightedVerse = null;
     });
   }
 
-  Widget _buildNextSurahButton() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: [
-        if (surahNumber < 114)
-          Container(
-            width: MediaQuery.of(context).size.width * 0.4,
-            padding: const EdgeInsets.all(8),
-            margin: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-                color: scandColor,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: mainColor)),
-            child: IconButton(
-              color: mainColor,
-              onPressed: () {
-                Navigator.pushReplacement(
-                    context,
-                    MaterialPageRoute(
-                        builder: (context) => surahNumber < 114
-                            ? QuranView(surahNumber: surahNumber + 1, x: 0)
-                            : const MainView()));
-              },
-              icon: const Icon(Icons.arrow_back, size: 36),
+  // ---------------------------------------------------------------------
+  // Screen
+  // ---------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final selectedWordKey = highlightedWord != null &&
+            highlightedWordVerse != null
+        ? "$highlightedWordVerse-$highlightedWord"
+        : null;
+
+    final Widget page = widget.x != 0
+        ? CustomSurahPageForSs(
+            surahNumber: surahNumber,
+            selectedVerse: highlightedVerse,
+            onVerseContext: (verseNum, ctx) => verseContexts[verseNum] = ctx,
+            selectedWordKey: selectedWordKey,
+            onVerseSelected: _selectVerse,
+            onWordSelected: _handleWordSelected,
+          )
+        : CustomSurahPage(
+            surahNumber: surahNumber,
+            selectedVerse: highlightedVerse,
+            onVerseContext: (verseNum, ctx) => verseContexts[verseNum] = ctx,
+            selectedWordKey: selectedWordKey,
+            onVerseSelected: _selectVerse,
+            onWordSelected: _handleWordSelected,
+          );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayForSurface(p)
+          .copyWith(systemNavigationBarColor: p.surfaceRaised),
+      child: Scaffold(
+        backgroundColor: p.surface,
+        bottomNavigationBar: AnimatedSwitcher(
+          duration: RMotion.base,
+          switchInCurve: RMotion.curve,
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.bottomCenter,
+            children: [...previous, if (current != null) current],
+          ),
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.25),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
             ),
           ),
-        if (surahNumber > 1)
-          Container(
-            width: MediaQuery.of(context).size.width * 0.4,
-            padding: const EdgeInsets.all(8),
-            margin: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-                color: scandColor,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: mainColor)),
-            child: IconButton(
-              color: mainColor,
-              onPressed: () {
-                Navigator.pushReplacement(
-                    context,
-                    MaterialPageRoute(
-                        builder: (context) => surahNumber > 1
-                            ? QuranView(surahNumber: surahNumber - 1, x: 0)
-                            : const MainView()));
-              },
-              icon: const Icon(Icons.arrow_forward, size: 36),
-            ),
+          child: highlightedVerse != null
+              ? _buildVerseBar()
+              : _buildPlayerBar(),
+        ),
+        body: NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.metrics.axis == Axis.vertical && n.depth == 0) {
+              _titleVisible.value = n.metrics.pixels > 150;
+            }
+            return false;
+          },
+          child: CustomScrollView(
+            controller: _scrollController,
+            slivers: [
+              SliverAppBar(
+                floating: true,
+                snap: true,
+                automaticallyImplyLeading: false,
+                leading: const BackButton(),
+                title: ValueListenableBuilder<bool>(
+                  valueListenable: _titleVisible,
+                  builder: (_, visible, child) => AnimatedOpacity(
+                    opacity: visible ? 1 : 0,
+                    duration: RMotion.fast,
+                    child: child,
+                  ),
+                  child: Text(surahName ?? ''),
+                ),
+                actions: [
+                  if (Platform.isAndroid) _buildDownloadButton(),
+                  const SizedBox(width: RSpace.xs),
+                ],
+              ),
+              SliverToBoxAdapter(
+                child: _SurahHeader(
+                  surah: _surah,
+                  fallbackName: surahName ?? '',
+                ),
+              ),
+              if (_showHint)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      RSpace.gutter,
+                      0,
+                      RSpace.gutter,
+                      RSpace.sm,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.touch_app_outlined,
+                          size: 18,
+                          color: p.inkMuted,
+                        ),
+                        const SizedBox(width: RSpace.sm),
+                        Expanded(
+                          child: Text(
+                            S.tapVerseHint,
+                            style: context.type.caption,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              SliverToBoxAdapter(child: page),
+              SliverToBoxAdapter(child: _buildSurahNav()),
+              const SliverToBoxAdapter(child: SizedBox(height: RSpace.xxxl)),
+            ],
           ),
-      ],
+        ),
+      ),
     );
   }
 
-  Future<void> _handleMainHafsPlayButton() => _handleMainPlayButton(hafs: true);
+  Widget _buildDownloadButton() {
+    final p = context.palette;
+    if (isDownloading) {
+      return SizedBox.square(
+        dimension: RSpace.touch,
+        child: Center(
+          child: SizedBox.square(
+            dimension: 22,
+            child: CircularProgressIndicator(
+              value: downloadProgress <= 0 ? null : downloadProgress,
+              strokeWidth: 2.4,
+            ),
+          ),
+        ),
+      );
+    }
+    if (isDownloaded) {
+      return Tooltip(
+        message: S.downloaded,
+        child: SizedBox.square(
+          dimension: RSpace.touch,
+          child: Icon(Icons.download_done_rounded, color: p.successColor),
+        ),
+      );
+    }
+    return RIconButton(
+      icon: Icons.download_rounded,
+      tooltip: S.download,
+      onPressed: _downloadCurrentSurah,
+    );
+  }
 
-  Future<void> _handleMainQalounPlayButton() =>
-      _handleMainPlayButton(hafs: false);
+  // ---------------------------------------------------------------------
+  // Bottom bars
+  // ---------------------------------------------------------------------
+
+  /// Shown while nothing is selected: listen to the whole surah.
+  Widget _buildPlayerBar() {
+    final p = context.palette;
+    final t = context.type;
+    final hafs = riwoya == "hafs";
+    final active = isitplay || _isPreparingMainPlayback;
+    final loading = active && isloading;
+    final reciterName = hafs
+        ? selectedReciterHafs?.reciterName
+        : selectedReciterQaloun?.reciterName;
+    final canPause = _playbackKind == _PlaybackKind.surah;
+
+    final String status = !active
+        ? S.listenToSurah
+        : loading
+            ? S.loadingAudio
+            : isPlayerPause
+                ? S.pause
+                : tr.playing;
+
+    return _BottomPanel(
+      key: const ValueKey('player'),
+      child: Row(
+        children: [
+          _RoundAction(
+            icon: active ? Icons.stop_rounded : Icons.play_arrow_rounded,
+            tooltip: active ? S.stop : S.listen,
+            loading: loading,
+            onPressed: () => _handleMainPlayButton(hafs: hafs),
+          ),
+          const SizedBox(width: RSpace.md),
+          Expanded(
+            child: InkWell(
+              onTap: _openReciterSheet,
+              borderRadius: BorderRadius.circular(RRadius.sm),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: RSpace.xs + 2,
+                  horizontal: RSpace.xs,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            (reciterName == null || reciterName.isEmpty)
+                                ? S.reciter
+                                : reciterName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.label.copyWith(fontSize: 15),
+                          ),
+                        ),
+                        Icon(
+                          Icons.expand_more_rounded,
+                          size: 20,
+                          color: p.inkMuted,
+                        ),
+                      ],
+                    ),
+                    Text(status, style: t.caption),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (canPause)
+            RIconButton(
+              icon: isPlayerPause
+                  ? Icons.play_arrow_rounded
+                  : Icons.pause_rounded,
+              tooltip: isPlayerPause ? S.resume : S.pause,
+              onPressed: () => _toggleMainPause(
+                hafs ? _audioService.player : _audioService2.player,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Shown while a verse is selected: everything you can do with it.
+  Widget _buildVerseBar() {
+    final verse = highlightedVerse!;
+    final hafs = riwoya == "hafs";
+    final ayahActive = _playbackKind == _PlaybackKind.ayah || _isAyahBusy;
+    final wordActive = _playbackKind == _PlaybackKind.word || _isWordBusy;
+    final bookmarked = ayasaved == verse && surahsaved == surahNumber;
+
+    return _BottomPanel(
+      key: const ValueKey('verse'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              OctagramBadge(label: '$verse', size: 36),
+              const SizedBox(width: RSpace.md),
+              Expanded(
+                child: Text(
+                  S.ayah(verse),
+                  style: context.type.label.copyWith(fontSize: 16),
+                ),
+              ),
+              RIconButton(
+                icon: Icons.close_rounded,
+                tooltip: S.close,
+                onPressed: () => _selectVerse(null),
+              ),
+            ],
+          ),
+          const SizedBox(height: RSpace.xs),
+          Row(
+            children: [
+              Expanded(
+                child: _BarAction(
+                  icon: ayahActive
+                      ? Icons.stop_rounded
+                      : Icons.volume_up_rounded,
+                  label: ayahActive ? S.stop : S.listen,
+                  loading: ayahActive && isloading,
+                  active: ayahActive,
+                  onTap: () => _playSelectedAyah(hafs: hafs),
+                ),
+              ),
+              // Word-by-word audio exists for the Hafs narration only.
+              if (hafs && highlightedWord != null)
+                Expanded(
+                  child: _BarAction(
+                    icon: wordActive
+                        ? Icons.stop_rounded
+                        : Icons.record_voice_over_outlined,
+                    label: S.word,
+                    loading: wordActive && isloading,
+                    active: wordActive,
+                    onTap: _playSelectedWord,
+                  ),
+                ),
+              Expanded(
+                child: _BarAction(
+                  icon: bookmarked
+                      ? Icons.bookmark_rounded
+                      : Icons.bookmark_border_rounded,
+                  label: S.bookmark,
+                  active: bookmarked,
+                  onTap: () => saveMyAya(verse, surahNumber, surahName ?? ""),
+                ),
+              ),
+              Expanded(
+                child: _BarAction(
+                  icon: Icons.notes_rounded,
+                  label: S.tafsir,
+                  onTap: () => _openTafsir(verse),
+                ),
+              ),
+              Expanded(
+                child: _BarAction(
+                  icon: Icons.copy_rounded,
+                  label: S.copy,
+                  onTap: copySelectedVerse,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Sheets
+  // ---------------------------------------------------------------------
+
+  Future<void> _openReciterSheet() {
+    final hafs = riwoya == "hafs";
+    final count = hafs ? recitersHafs.length : recitersQaloun.length;
+
+    return showRisalaSheet<void>(
+      context: context,
+      title: S.reciter,
+      expand: count > 6,
+      builder: (ctx) {
+        if (count == 0) {
+          return RStateView(
+            icon: Icons.person_off_outlined,
+            title: S.loadFailed,
+          );
+        }
+        return ListView.separated(
+          shrinkWrap: count <= 6,
+          padding: const EdgeInsets.only(bottom: RSpace.xxl),
+          itemCount: count,
+          separatorBuilder: (_, __) => const RDivider(indent: 72),
+          itemBuilder: (_, i) {
+            final name = hafs
+                ? recitersHafs[i].reciterName
+                : recitersQaloun[i].reciterName;
+            final selected = hafs
+                ? recitersHafs[i].id == idOfReciterHafs
+                : recitersQaloun[i].id == idOfReciterQaloun;
+            return RRow(
+              title: name,
+              selected: selected,
+              leading: OctagramBadge(
+                label: '${i + 1}',
+                size: 36,
+                color: selected ? ctx.palette.accent : ctx.palette.line,
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                if (hafs) {
+                  _selectHafsReciter(recitersHafs[i]);
+                } else {
+                  _selectQalounReciter(recitersQaloun[i]);
+                }
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _selectHafsReciter(RecitersHafs value) async {
+    if (value.id == idOfReciterHafs) return;
+    if (_playbackKind != _PlaybackKind.none || _isPreparingMainPlayback) {
+      await _stopPlayback();
+    }
+    if (!mounted) return;
+    setState(() {
+      selectedReciterHafs = value;
+      urlOfReciterHafs = value.urlReciter;
+      idOfReciterHafs = value.id;
+      isDownloaded = false;
+    });
+    _audioService.clearTimingsCache();
+    await sharedPref.setString("urlOfReciterHafs", value.urlReciter);
+    await sharedPref.setInt("idOfReciter", value.id);
+    await sharedPref.setInt("numOfReciter", value.number);
+    if (mounted) await checkDownloaded();
+  }
+
+  Future<void> _selectQalounReciter(RecitersQaloun value) async {
+    if (value.id == idOfReciterQaloun) return;
+    if (_playbackKind != _PlaybackKind.none || _isPreparingMainPlayback) {
+      await _stopPlayback();
+    }
+    if (!mounted) return;
+    setState(() {
+      selectedReciterQaloun = value;
+      urlOfReciterQaloun = value.urlReciter;
+      idOfReciterQaloun = value.id;
+      isDownloaded = false;
+    });
+    await sharedPref.setString("urlOfReciterQaloun", value.urlReciter);
+    await sharedPref.setString("idOfReciterQaloun", value.id);
+    await sharedPref.setInt("numOfReciterQaloun", value.number);
+    if (mounted) await checkDownloaded();
+  }
+
+  Future<void> _openTafsir(int verse) {
+    return showRisalaSheet<void>(
+      context: context,
+      title: S.tafsir,
+      subtitle: '${surahName ?? ''}  ${S.ayah(verse)}',
+      builder: (ctx) => FutureBuilder<String?>(
+        future: getTafsir(surahNumber, verse),
+        builder: (ctx, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Padding(
+              padding: EdgeInsets.all(RSpace.huge),
+              child: RLoader(),
+            );
+          }
+          final text = snapshot.data;
+          if (snapshot.hasError || text == null || text.isEmpty) {
+            return RStateView(
+              icon: Icons.notes_rounded,
+              title: S.noTafsir,
+            );
+          }
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              RSpace.gutter,
+              RSpace.sm,
+              RSpace.gutter,
+              RSpace.xxxl,
+            ),
+            child: SelectableText(text, style: ctx.type.prose),
+          );
+        },
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Previous / next surah
+  // ---------------------------------------------------------------------
+
+  String _nameOf(int number) {
+    for (final s in _index) {
+      if (s.number == number) return surahDisplayName(s);
+    }
+    return '$number';
+  }
+
+  void _goToSurah(int number) {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => QuranView(surahNumber: number, x: 0),
+      ),
+    );
+  }
+
+  Widget _buildSurahNav() {
+    final int? previous = surahNumber > 1 ? surahNumber - 1 : null;
+    final int? next = surahNumber < 114 ? surahNumber + 1 : null;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        RSpace.gutter,
+        RSpace.xxl,
+        RSpace.gutter,
+        0,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: previous == null
+                ? const SizedBox.shrink()
+                : _NavButton(
+                    caption: S.previousSurah,
+                    name: _nameOf(previous),
+                    forward: false,
+                    onTap: () => _goToSurah(previous),
+                  ),
+          ),
+          const SizedBox(width: RSpace.md),
+          Expanded(
+            child: next == null
+                ? const SizedBox.shrink()
+                : _NavButton(
+                    caption: S.nextSurah,
+                    name: _nameOf(next),
+                    forward: true,
+                    onTap: () => _goToSurah(next),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
 
   Future<void> _handleMainPlayButton({required bool hafs}) async {
     final requestedRiwoya = hafs ? 'hafs' : 'qaloun';
@@ -1061,7 +1310,7 @@ class _QuranViewState extends State<QuranView> {
         isloading = true;
         isPlayerPause = false;
         iconDataPause = Icons.pause_rounded;
-        onOff = translation?.turnOff ?? "إيقاف";
+        onOff = tr.turnOff;
         iconData = Icons.stop;
         highlightedVerse = null;
         highlightedWord = null;
@@ -1161,11 +1410,6 @@ class _QuranViewState extends State<QuranView> {
     }
   }
 
-  Future<void> _handlePauseHafsButton() =>
-      _toggleMainPause(_audioService.player);
-  Future<void> _handlePauseQalounButton() =>
-      _toggleMainPause(_audioService2.player);
-
   Future<void> _toggleMainPause(AudioPlayer player) async {
     if (!identical(player, _activePlayer) ||
         _playbackKind != _PlaybackKind.surah) {
@@ -1212,80 +1456,6 @@ class _QuranViewState extends State<QuranView> {
     }
   }
 
-  Widget _buildHafsBottomActionBars() {
-    if (highlightedVerse != null && highlightedWord == null) {
-      return BottomBarAnimation2(
-        onIconTap: (index) async {
-          if (index == 0) {
-            await _playSelectedAyah(hafs: true);
-          } else if (index == 1) {
-            final verse = highlightedVerse;
-            if (verse != null) {
-              await saveMyAya(verse, surahNumber, surahName ?? "");
-            }
-          } else if (index == 2) {
-            setState(() => showTafsir = 1);
-          }
-        },
-        icons: const [
-          Icons.music_note,
-          Icons.bookmark_outlined,
-          Icons.format_align_right,
-        ],
-        positionsOfMusic: positionsOfMusic,
-        sizeoficonOfMusic: sizeoficonOfMusic,
-      );
-    }
-
-    if (highlightedWord != null && highlightedVerse == null) {
-      return Align(
-        alignment: Alignment.bottomRight,
-        child: Container(
-          margin: const EdgeInsets.all(16),
-          width: 65,
-          height: 65,
-          decoration: BoxDecoration(
-            color: scandColor,
-            shape: BoxShape.circle,
-            border: Border.all(color: dilutionScandColor, width: 2),
-          ),
-          child: IconButton(
-            icon: Icon(Icons.music_note, size: 36, color: mainColor),
-            onPressed: _playSelectedWord,
-          ),
-        ),
-      );
-    }
-    return const SizedBox.shrink();
-  }
-
-  Widget _buildQalounBottomActionBars() {
-    if (highlightedVerse == null || highlightedWord != null) {
-      return const SizedBox.shrink();
-    }
-    return BottomBarAnimation2(
-      onIconTap: (index) async {
-        if (index == 0) {
-          await _playSelectedAyah(hafs: false);
-        } else if (index == 1) {
-          final verse = highlightedVerse;
-          if (verse != null) {
-            await saveMyAya(verse, surahNumber, surahName ?? "");
-          }
-        } else if (index == 2) {
-          setState(() => showTafsir = 1);
-        }
-      },
-      icons: const [
-        Icons.music_note,
-        Icons.bookmark_outlined,
-        Icons.format_align_right,
-      ],
-      positionsOfMusic: positionsOfMusic,
-      sizeoficonOfMusic: sizeoficonOfMusic,
-    );
-  }
-
   Future<void> _playSelectedAyah({required bool hafs}) async {
     final selectedVerse = highlightedVerse;
     if (selectedVerse == null) return;
@@ -1317,7 +1487,7 @@ class _QuranViewState extends State<QuranView> {
         isloading = true;
         isPlayerPause = false;
         iconData = Icons.play_arrow;
-        onOff = translation?.turnOn ?? "تشغيل";
+        onOff = tr.turnOn;
         positionsOfMusic = -30;
         sizeoficonOfMusic = 48;
       });
@@ -1469,7 +1639,7 @@ class _QuranViewState extends State<QuranView> {
   Future<void> _downloadCurrentSurah() async {
     if (isDownloading || isDownloaded) return;
     if (surahName == null || surahName!.isEmpty) {
-      _showGeneralSnackBar("تعذر تحديد اسم السورة، حاول مرة أخرى");
+      _showGeneralSnackBar(S.loadFailed);
       return;
     }
 
@@ -1523,7 +1693,7 @@ class _QuranViewState extends State<QuranView> {
       }
     } catch (_) {
       if (mounted) {
-        _showGeneralSnackBar("تعذر تنزيل السورة، تحقق من الاتصال وحاول مجددًا");
+        _showGeneralSnackBar(S.downloadFailed);
       }
     } finally {
       if (mounted &&
@@ -1538,100 +1708,15 @@ class _QuranViewState extends State<QuranView> {
           if (result != null) downloadProgress = 1;
         });
         if (result != null) {
-          _showGeneralSnackBar("تم تنزيل السورة بنجاح");
+          _showGeneralSnackBar(
+            S.downloaded,
+            icon: Icons.download_done_rounded,
+          );
         }
       } else if (mounted) {
         setState(() => isDownloading = false);
       }
     }
-  }
-
-  Widget _buildTafsirOverlay() {
-    final verse = highlightedVerse;
-    if (showTafsir == 0 || verse == null) return const SizedBox.shrink();
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Stack(
-          children: [
-            Container(
-              height: MediaQuery.of(context).size.height * 0.6,
-              decoration: BoxDecoration(
-                color: whiteColor,
-                border: Border.all(color: blackColor),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              padding: const EdgeInsets.all(22),
-              child: FutureBuilder<String?>(
-                future: getTafsir(surahNumber, verse),
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CustomLoadingScreen2());
-                  }
-                  final tafsirText = snapshot.data;
-                  return SingleChildScrollView(
-                    child: Text(
-                      snapshot.hasError ||
-                              tafsirText == null ||
-                              tafsirText.isEmpty
-                          ? "لا يوجد تفسير"
-                          : tafsirText,
-                      style: TextStyle(
-                        fontSize: quranfontSize,
-                        fontFamily: 'Amiri',
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  );
-                },
-              ),
-            ),
-            Positioned(
-              right: 0,
-              child: IconButton(
-                icon: const Icon(Icons.close, size: 38),
-                onPressed: () => setState(() => showTafsir = 0),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showNoInternetSnackBar() {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: const CustomSnackBar(text: "الإنترنت غير متوفر"),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).size.height * 0.05,
-          ),
-        ),
-      );
-  }
-
-  void _showWeakInternetSnackBar() {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: const CustomSnackBar(
-            text: "تعذر تشغيل الصوت أو أن الاتصال بطيء، حاول مرة أخرى",
-          ),
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).size.height * 0.05,
-          ),
-        ),
-      );
   }
 
   Future<void> copySelectedVerse() async {
@@ -1653,20 +1738,362 @@ class _QuranViewState extends State<QuranView> {
         }
       }
       if (verseData == null || verseData['content'] is! String) {
-        if (mounted) _showGeneralSnackBar("تعذر العثور على نص الآية");
+        if (mounted) _showGeneralSnackBar(S.loadFailed);
         return;
       }
 
       await Clipboard.setData(
           ClipboardData(text: verseData['content'] as String));
       if (!mounted) return;
-      _showGeneralSnackBar(
-        translation != null && translation!.copy.isNotEmpty
-            ? translation!.copy
-            : "تم نسخ الآية",
-      );
+      _showGeneralSnackBar(tr.copy, icon: Icons.copy_rounded);
     } catch (_) {
-      if (mounted) _showGeneralSnackBar("تعذر نسخ الآية، حاول مرة أخرى");
+      if (mounted) _showGeneralSnackBar(S.loadFailed);
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reader pieces
+// ---------------------------------------------------------------------------
+
+/// The surah heading, drawn like the illuminated cartouche of a printed
+/// mushaf: revelation place on one side, verse count on the other.
+class _SurahHeader extends StatelessWidget {
+  const _SurahHeader({required this.surah, required this.fallbackName});
+
+  final Surah? surah;
+  final String fallbackName;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final t = context.type;
+    final s = surah;
+    final arabicUi = appLanguage == 'ar';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        RSpace.gutter,
+        RSpace.xs,
+        RSpace.gutter,
+        RSpace.lg,
+      ),
+      child: CustomPaint(
+        painter: _CartouchePainter(
+          line: p.ornament,
+          accent: p.accent,
+          surface: p.surface,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: RSpace.xxl,
+            vertical: RSpace.md,
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 62,
+                child: Text(
+                  s == null
+                      ? ''
+                      : (s.revelationType == 'Meccan'
+                          ? S.meccan
+                          : S.medinan),
+                  textAlign: TextAlign.center,
+                  style: t.caption,
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        s?.name ?? fallbackName,
+                        maxLines: 1,
+                        textDirection: TextDirection.rtl,
+                        style: t.display.copyWith(fontSize: 30, height: 1.5),
+                      ),
+                    ),
+                    if (!arabicUi && s != null)
+                      Text(
+                        s.englishNameTranslation,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.caption,
+                      ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: 62,
+                child: Text(
+                  s == null ? '' : S.ayahCount(s.numberOfAyahs),
+                  textAlign: TextAlign.center,
+                  style: t.caption,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CartouchePainter extends CustomPainter {
+  _CartouchePainter({
+    required this.line,
+    required this.accent,
+    required this.surface,
+  });
+
+  final Color line;
+  final Color accent;
+  final Color surface;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final outer = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      const Radius.circular(RRadius.md),
+    );
+    final inner = RRect.fromRectAndRadius(
+      (Offset.zero & size).deflate(5),
+      const Radius.circular(RRadius.md - 4),
+    );
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round;
+
+    canvas.drawRRect(outer, stroke..color = line..strokeWidth = 1.2);
+    canvas.drawRRect(
+      inner,
+      stroke
+        ..color = accent.withValues(alpha: 0.75)
+        ..strokeWidth = 1,
+    );
+
+    // A star sits astride each end of the frame.
+    for (final x in [0.0, size.width]) {
+      final star = octagramPath(Offset(x, size.height / 2), 10);
+      canvas.drawPath(star, Paint()..color = surface);
+      canvas.drawPath(star, stroke..color = accent..strokeWidth = 1.2);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CartouchePainter old) =>
+      old.line != line || old.accent != accent || old.surface != surface;
+}
+
+class _BottomPanel extends StatelessWidget {
+  const _BottomPanel({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.surfaceRaised,
+        border: Border(top: BorderSide(color: p.line)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            RSpace.lg,
+            RSpace.sm + 2,
+            RSpace.sm,
+            RSpace.sm + 2,
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// The filled play/stop control. While audio is buffering a ring turns
+/// around it, and it still works as Stop.
+class _RoundAction extends StatelessWidget {
+  const _RoundAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.loading = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: SizedBox.square(
+          dimension: 52,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (loading)
+                SizedBox.square(
+                  dimension: 52,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: p.accent,
+                  ),
+                ),
+              Material(
+                color: p.primary,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onPressed,
+                  child: SizedBox.square(
+                    dimension: 44,
+                    child: Icon(icon, color: p.onPrimary, size: 26),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BarAction extends StatelessWidget {
+  const _BarAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+    this.loading = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final color = active ? p.accent : p.ink;
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(RRadius.md),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              SizedBox.square(
+                dimension: 28,
+                child: loading
+                    ? Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: p.accent,
+                        ),
+                      )
+                    : Icon(icon, color: color, size: 24),
+              ),
+              const SizedBox(height: RSpace.xs),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.type.caption.copyWith(
+                  color: active ? p.accent : p.inkMuted,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavButton extends StatelessWidget {
+  const _NavButton({
+    required this.caption,
+    required this.name,
+    required this.forward,
+    required this.onTap,
+  });
+
+  final String caption;
+  final String name;
+  final bool forward;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final t = context.type;
+    // Both icons mirror themselves in right-to-left layouts, so "forward"
+    // always follows the reading direction.
+    final IconData arrow =
+        forward ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded;
+
+    final text = Expanded(
+      child: Column(
+        crossAxisAlignment:
+            forward ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          Text(caption, style: t.caption),
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.name.copyWith(fontSize: 18),
+          ),
+        ],
+      ),
+    );
+    final icon = Icon(arrow, color: p.accent, size: 20);
+
+    return Material(
+      color: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(RRadius.md),
+        side: BorderSide(color: p.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: RSpace.lg,
+            vertical: RSpace.md,
+          ),
+          child: Row(
+            children: forward
+                ? [text, const SizedBox(width: RSpace.md), icon]
+                : [icon, const SizedBox(width: RSpace.md), text],
+          ),
+        ),
+      ),
+    );
   }
 }

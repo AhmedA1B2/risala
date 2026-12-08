@@ -6,7 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:risala/main.dart';
 import 'package:risala/models/quran.dart';
-import 'package:risala/vars/colors.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:risala/vars/texts.dart';
 
 final Map<int, List<SurahToken>> _surahCache = {};
@@ -132,6 +133,7 @@ class _CustomSurahPageForSsState extends State<CustomSurahPageForSs> {
 
   void _buildSpansIfNeeded() {
     _cachedSpans = [];
+    final palette = context.palette;
 
     for (final token in _processedTokens!) {
       if (token.verseNumber != null &&
@@ -164,9 +166,9 @@ class _CustomSurahPageForSsState extends State<CustomSurahPageForSs> {
           style: TextStyle(
             fontFamily: fontFamily,
             fontSize: quranfontSize,
-            color: isVerseNum
-                ? (isVerseSelected ? Colors.amber : Colors.grey[700])
-                : Colors.grey[600],
+            color: isVerseNum ? palette.accent : palette.inkMuted,
+            backgroundColor:
+                isVerseSelected ? palette.highlight : Colors.transparent,
             height: 2,
           ),
           recognizer: isVerseNum
@@ -186,19 +188,20 @@ class _CustomSurahPageForSsState extends State<CustomSurahPageForSs> {
           style: TextStyle(
             fontFamily: quranfontFamily,
             fontSize: quranfontSize,
-            color: isVerseSelected
-                ? Colors.amber
-                : (isWordSelected ? Colors.blue : Colors.black),
+            color: palette.ink,
             backgroundColor: isWordSelected
-                ? Colors.blue.withOpacity(0.15)
-                : Colors.transparent,
+                ? palette.wordHighlight
+                : (isVerseSelected ? palette.highlight : Colors.transparent),
             height: 2,
           ),
           recognizer: TapGestureRecognizer()
             ..onTap = () {
-              widget.onVerseSelected?.call(null);
-              widget.onWordSelected
-                  ?.call(isWordSelected ? '' : (token.wordKey ?? ''));
+              if (isWordSelected) {
+                widget.onVerseSelected?.call(null);
+                widget.onWordSelected?.call('');
+              } else {
+                widget.onWordSelected?.call(token.wordKey ?? '');
+              }
             },
         ));
       }
@@ -208,7 +211,10 @@ class _CustomSurahPageForSsState extends State<CustomSurahPageForSs> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return Center(child: CircularProgressIndicator(color: scandColor));
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: RSpace.huge),
+        child: RLoader(),
+      );
     }
 
     _buildSpansIfNeeded();
@@ -231,7 +237,10 @@ class _CustomSurahPageForSsState extends State<CustomSurahPageForSs> {
     });
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(
+        horizontal: RSpace.gutter,
+        vertical: RSpace.sm,
+      ),
       child: RepaintBoundary(
         child: Directionality(
           textDirection: TextDirection.rtl,
@@ -249,7 +258,8 @@ class _CustomSurahPageForSsState extends State<CustomSurahPageForSs> {
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontFamily: 'Amiri',
-                              fontSize: quranfontSize,
+                              fontSize: quranfontSize * 0.86,
+                              color: context.palette.ink,
                             ),
                           ))
                       : const SizedBox(),

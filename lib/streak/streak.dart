@@ -1,214 +1,284 @@
 import 'package:flutter/material.dart';
-// تأكد من مسارات الاستيراد الصحيحة
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:risala/main.dart';
-import 'package:risala/models/translation.dart';
 import 'package:risala/translation/translation.dart';
-import 'package:risala/vars/colors.dart';
 import 'usage_tracker.dart';
 
-class Streak extends StatefulWidget {
-  const Streak({super.key});
+/// Owns the daily-usage tracker for as long as the app shell is alive, so the
+/// streak keeps counting whichever tab is open.
+class StreakController extends ChangeNotifier {
+  StreakController() {
+    _count = sharedPref.getInt('streakCount') ?? 0;
+    _completed = (sharedPref.getInt('todayUsageSeconds') ?? 0) >=
+        UsageTracker.requiredSeconds;
+    sharedPref.setBool('isGoalCompleted', _completed);
+    showVideoNotifier.value = false;
+    _syncGoalNotifier(_completed);
 
-  @override
-  State<Streak> createState() => _StreakState();
-}
+    _tracker = UsageTracker(onStreakUpdated: _onStreakUpdated);
+    _tracker.init();
+  }
 
-class _StreakState extends State<Streak> {
-  int streakCount = 0;
-  bool isGoalCompleted = false;
-  late UsageTracker usageTracker;
-  Translation? translation;
+  late final UsageTracker _tracker;
+  int _count = 0;
+  bool _completed = false;
+  bool _disposed = false;
 
-  @override
-  void initState() {
-    super.initState();
-    loadAllTranslations();
-    _loadInitialData();
+  int get count => _count;
+  bool get completed => _completed;
 
-    usageTracker = UsageTracker(
-      onStreakUpdated: _onStreakUpdated,
-    );
+  /// Minutes used today, capped at the daily goal.
+  int get minutesToday {
+    final seconds = sharedPref.getInt('todayUsageSeconds') ?? 0;
+    return (seconds ~/ 60).clamp(0, UsageTracker.requiredSeconds ~/ 60);
+  }
 
-    usageTracker.init();
+  static int get goalMinutes => UsageTracker.requiredSeconds ~/ 60;
+
+  void _onStreakUpdated(int count, bool completed) {
+    if (_disposed) return;
+    _count = count;
+    _completed = completed;
+    notifyListeners();
+
+    sharedPref.setBool('isGoalCompleted', completed);
+    showVideoNotifier.value =
+        completed && sharedPref.getBool('isVideoWatched') != true;
+    _syncGoalNotifier(completed);
+  }
+
+  void _syncGoalNotifier(bool value) {
+    if (isGoalCompletedNotifier.value == value) return;
+    // Deferred so it never fires while a frame is being built.
+    Future.microtask(() {
+      if (!_disposed) isGoalCompletedNotifier.value = value;
+    });
   }
 
   @override
   void dispose() {
-    usageTracker.dispose();
+    _disposed = true;
+    _tracker.dispose();
     super.dispose();
   }
+}
 
-  void _onStreakUpdated(int count, bool completed) {
-    if (!mounted) return;
+/// Flame artwork for a streak length. [lit] picks the coloured variant.
+String streakImagePath(int count, {required bool lit}) {
+  final String file = switch (count) {
+    <= 9 => '1.png',
+    <= 29 => '2.png',
+    <= 49 => '3.png',
+    <= 99 => '4.png',
+    _ => '5.png',
+  };
+  return 'assets/images/streak/${lit ? '1' : '0'}/$file';
+}
 
-    setState(() {
-      streakCount = count;
-      isGoalCompleted = completed;
-    });
+/// The streak counter shown in the Quran header.
+class StreakChip extends StatelessWidget {
+  const StreakChip({super.key, required this.controller});
 
-    sharedPref.setBool("isGoalCompleted", completed);
+  final StreakController controller;
 
-    if (completed && sharedPref.getBool("isVideoWatched") != true) {
-      showVideoNotifier.value = true;
-    } else {
-      showVideoNotifier.value = false;
-    }
-
-    _updateNotifierSafely(completed);
-  }
-
-  void _updateNotifierSafely(bool value) {
-    if (isGoalCompletedNotifier.value == value) return;
-
-    // يمنع crash أثناء build
-    Future.microtask(() {
-      if (mounted) {
-        isGoalCompletedNotifier.value = value;
-      }
-    });
-  }
-
-  Future<void> _loadInitialData() async {
-    final count = sharedPref.getInt("streakCount") ?? 0;
-    final seconds = sharedPref.getInt("todayUsageSeconds") ?? 0;
-    final completed = seconds >= 180;
-
-    if (!mounted) return;
-
-    setState(() {
-      streakCount = count;
-      isGoalCompleted = completed;
-    });
-
-    sharedPref.setBool("isGoalCompleted", completed);
-    showVideoNotifier.value = false;
-    _updateNotifierSafely(completed);
-  }
-
-  String getStreakImagePath() {
-    // 🔥 الآن هذه الدالة مسؤولة فقط عن إرجاع المسار كنص، وهو التصرف البرمجي السليم
-    String folder = isGoalCompleted ? "1" : "0";
-    String fileName;
-
-    if (streakCount <= 9) {
-      fileName = "1.png";
-    } else if (streakCount <= 29) {
-      fileName = "2.png";
-    } else if (streakCount <= 49) {
-      fileName = "3.png";
-    } else if (streakCount <= 99) {
-      fileName = "4.png";
-    } else {
-      fileName = "5.png";
-    }
-
-    return "assets/images/streak/$folder/$fileName";
-  }
-
-  void _showStreakInfoDialog() {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor:
-              scandColor, // تأكد من وجود scandColor في ملف colors.dart
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: [
-              const Icon(Icons.local_fire_department, color: Colors.orange),
-              const SizedBox(width: 8),
-              Text(translation!.dailyStreak,
-                  style: const TextStyle(color: Colors.white)),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                translation!.dailyStreakDescription,
-                style: const TextStyle(color: Colors.white70, fontSize: 14),
-                textAlign: TextAlign.center,
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        return Semantics(
+          button: true,
+          label: '${tr.dailyStreak}: ${controller.count}',
+          excludeSemantics: true,
+          child: Material(
+            color: p.groundFill,
+            shape: StadiumBorder(side: BorderSide(color: p.groundLine)),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => showStreakSheet(context, controller),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 40),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(
+                    RSpace.md,
+                    RSpace.xs,
+                    RSpace.lg,
+                    RSpace.xs,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Image.asset(
+                        streakImagePath(
+                          controller.count,
+                          lit: controller.completed,
+                        ),
+                        width: 22,
+                        height: 22,
+                      ),
+                      const SizedBox(width: RSpace.xs + 2),
+                      Text(
+                        '${controller.count}',
+                        style: context.type.numeral
+                            .copyWith(color: p.onGround, fontSize: 16),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              const SizedBox(height: 20),
-              _buildTierRow("1.png", "0 - 9 ${translation!.daysLabel}", 0),
-              _buildTierRow("2.png", "10 - 29 ${translation!.dayLabel}", 10),
-              _buildTierRow("3.png", "30 - 49 ${translation!.dayLabel}", 30),
-              _buildTierRow("4.png", "50 - 99 ${translation!.dayLabel}", 50),
-              _buildTierRow("5.png", "100+ ${translation!.dayLabel}", 100),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(translation!.okButton,
-                  style: const TextStyle(color: Colors.orange)),
             ),
-          ],
+          ),
         );
       },
     );
   }
+}
 
-  Widget _buildTierRow(String fileName, String title, int requiredDays) {
-    bool isUnlocked = streakCount >= requiredDays;
-    String folder = isUnlocked ? "1" : "0";
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6.0),
-      child: Row(
-        children: [
-          Image.asset("assets/images/streak/$folder/$fileName", width: 32),
-          const SizedBox(width: 16),
-          Text(
-            title,
-            style: TextStyle(
-              color: isUnlocked ? Colors.white : Colors.white38,
-              fontWeight: isUnlocked ? FontWeight.bold : FontWeight.normal,
-              fontSize: 16,
-            ),
-          ),
-          const Spacer(),
-          Icon(
-            isUnlocked ? Icons.check_circle : Icons.lock,
-            color: isUnlocked ? Colors.green : Colors.white38,
-            size: 20,
-          ),
-        ],
-      ),
-    );
-  }
+Future<void> showStreakSheet(BuildContext context, StreakController c) {
+  return showRisalaSheet<void>(
+    context: context,
+    title: tr.dailyStreak,
+    builder: (ctx) => _StreakSheet(controller: c),
+  );
+}
 
-  Future<void> loadAllTranslations() async {
-    final list = await loadTranslation(sharedPref.getString("selectedValue"));
-    if (list.isNotEmpty) {
-      setState(() {
-        translation = list.first;
-      });
-    }
-  }
+class _StreakSheet extends StatelessWidget {
+  const _StreakSheet({required this.controller});
+  final StreakController controller;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: _showStreakInfoDialog,
+    final p = context.palette;
+    final t = context.type;
+    final minutes = controller.minutesToday;
+    final goal = StreakController.goalMinutes;
+    final done = controller.completed;
+
+    const tiers = <({String file, int from, int? to})>[
+      (file: '1.png', from: 0, to: 9),
+      (file: '2.png', from: 10, to: 29),
+      (file: '3.png', from: 30, to: 49),
+      (file: '4.png', from: 50, to: 99),
+      (file: '5.png', from: 100, to: null),
+    ];
+
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(
+        RSpace.gutter,
+        RSpace.sm,
+        RSpace.gutter,
+        RSpace.xxl,
+      ),
+      children: [
+        Row(
+          children: [
+            Image.asset(
+              streakImagePath(controller.count, lit: done),
+              width: 64,
+              height: 64,
+            ),
+            const SizedBox(width: RSpace.lg),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${controller.count} '
+                    '${controller.count >= 3 && controller.count <= 10 ? tr.daysLabel : tr.dayLabel}',
+                    style: t.display.copyWith(fontSize: 30),
+                  ),
+                  const SizedBox(height: RSpace.xs),
+                  Text(
+                    done ? S.goalDone : '${S.todayGoal}: ${S.minutesOf(minutes, goal)}',
+                    style: t.label.copyWith(
+                      color: done ? p.successColor : p.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: RSpace.lg),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(RRadius.pill),
+          child: LinearProgressIndicator(
+            value: done ? 1 : minutes / goal,
+            minHeight: 6,
+            color: done ? p.successColor : p.accent,
+            backgroundColor: p.line,
+          ),
+        ),
+        const SizedBox(height: RSpace.lg),
+        Text(tr.dailyStreakDescription, style: t.bodyMuted),
+        const SizedBox(height: RSpace.lg),
+        for (final tier in tiers)
+          _TierRow(
+            file: tier.file,
+            range: tier.to == null
+                ? '${tier.from}+ ${tr.dayLabel}'
+                : '${tier.from} – ${tier.to} ${tr.dayLabel}',
+            unlocked: controller.count >= tier.from,
+            current: controller.count >= tier.from &&
+                (tier.to == null || controller.count <= tier.to!),
+          ),
+      ],
+    );
+  }
+}
+
+class _TierRow extends StatelessWidget {
+  const _TierRow({
+    required this.file,
+    required this.range,
+    required this.unlocked,
+    required this.current,
+  });
+
+  final String file;
+  final String range;
+  final bool unlocked;
+  final bool current;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Container(
+      margin: const EdgeInsets.only(top: RSpace.xs),
+      padding: const EdgeInsets.symmetric(
+        horizontal: RSpace.md,
+        vertical: RSpace.sm + 2,
+      ),
+      decoration: BoxDecoration(
+        color: current ? p.highlight : Colors.transparent,
+        borderRadius: BorderRadius.circular(RRadius.md),
+      ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            "$streakCount",
-            style: const TextStyle(
-              color: whiteColor, // تأكد من وجود whiteColor
-              fontWeight: FontWeight.bold,
-              fontSize: 20,
+          Image.asset(
+            'assets/images/streak/${unlocked ? '1' : '0'}/$file',
+            width: 28,
+            height: 28,
+          ),
+          const SizedBox(width: RSpace.lg),
+          Expanded(
+            child: Text(
+              range,
+              style: context.type.numeral.copyWith(
+                color: unlocked ? p.ink : p.inkMuted,
+                fontWeight: current ? FontWeight.w700 : FontWeight.w500,
+              ),
             ),
           ),
-          const SizedBox(width: 8),
-          Image.asset(
-            getStreakImagePath(),
-            width: 32,
-            key: ValueKey(
-                getStreakImagePath()), // فكرة ممتازة لاستخدام Key هنا لتحديث الصورة فوراً
-          )
+          Icon(
+            unlocked ? Icons.check_circle_rounded : Icons.lock_outline_rounded,
+            size: 20,
+            color: unlocked ? p.successColor : p.inkMuted,
+          ),
         ],
       ),
     );

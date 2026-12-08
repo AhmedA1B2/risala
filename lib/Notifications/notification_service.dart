@@ -50,10 +50,12 @@ class NotificationService {
     // 4. إعدادات الإشعارات
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
+    // Permission is requested when the reader saves a reminder (see
+    // [requestPermissions]), not on the first cold start.
     const iosSettings = DarwinInitializationSettings(
-      requestSoundPermission: true,
-      requestBadgePermission: true,
-      requestAlertPermission: true,
+      requestSoundPermission: false,
+      requestBadgePermission: false,
+      requestAlertPermission: false,
     );
 
     await notificationsPlugin.initialize(
@@ -66,7 +68,7 @@ class NotificationService {
       },
     );
 
-    // 5. إنشاء القناة وطلب الصلاحيات للأندرويد
+    // 5. إنشاء القناة للأندرويد
     if (Platform.isAndroid) {
       final androidPlugin =
           notificationsPlugin.resolvePlatformSpecificImplementation<
@@ -80,14 +82,62 @@ class NotificationService {
           importance: Importance.max,
         );
         await androidPlugin.createNotificationChannel(channel);
-        await androidPlugin.requestNotificationsPermission();
-        await androidPlugin.requestExactAlarmsPermission();
-      }
-
-      if (await Permission.ignoreBatteryOptimizations.isDenied) {
-        await Permission.ignoreBatteryOptimizations.request();
       }
     }
+  }
+
+  /// ================= PERMISSIONS =================
+  /// Asks for everything reminders need. Called when a reminder is saved, so
+  /// the system prompt appears with its reason on screen.
+  Future<bool> requestPermissions() async {
+    try {
+      if (Platform.isAndroid) {
+        final android =
+            notificationsPlugin.resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
+        final granted =
+            await android?.requestNotificationsPermission() ?? true;
+        await android?.requestExactAlarmsPermission();
+        if (await Permission.ignoreBatteryOptimizations.isDenied) {
+          await Permission.ignoreBatteryOptimizations.request();
+        }
+        return granted;
+      }
+      if (Platform.isIOS) {
+        final ios = notificationsPlugin.resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin>();
+        return await ios?.requestPermissions(
+              alert: true,
+              badge: true,
+              sound: true,
+            ) ??
+            false;
+      }
+    } catch (e) {
+      debugPrint("Notification permission request failed: $e");
+    }
+    return true;
+  }
+
+  /// Whether the system will currently show this app's notifications.
+  Future<bool> areNotificationsAllowed() async {
+    try {
+      if (Platform.isAndroid) {
+        final android =
+            notificationsPlugin.resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>();
+        return await android?.areNotificationsEnabled() ?? true;
+      }
+      if (Platform.isIOS) {
+        final ios = notificationsPlugin.resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin>();
+        final options = await ios?.checkPermissions();
+        return options?.isEnabled ?? false;
+      }
+    } catch (e) {
+      debugPrint("Notification permission check failed: $e");
+    }
+    return true;
   }
 
   /// ================= SCHEDULE =================

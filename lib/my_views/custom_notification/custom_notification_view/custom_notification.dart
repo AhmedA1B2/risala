@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:risala/Notifications/notification_service.dart';
 import 'package:risala/Notifications/saved_notification.dart';
-import 'package:risala/main.dart';
-import 'package:risala/main_view/main_view.dart';
-import 'package:risala/models/translation.dart';
-import 'package:risala/my_views/custom_notification/custom/custom_button_icon.dart';
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:risala/my_views/custom_notification/custom_notification_view/add_custom_notification.dart';
 import 'package:risala/translation/translation.dart';
-import 'package:risala/vars/colors.dart';
 
+/// The Reminders tab: what is scheduled, when, and one obvious way to add
+/// another.
 class CustomNotification extends StatefulWidget {
   const CustomNotification({super.key});
 
@@ -19,186 +20,276 @@ class CustomNotification extends StatefulWidget {
 class _CustomNotificationState extends State<CustomNotification> {
   List<SavedNotification> savedList = [];
   bool isLoading = true;
-  bool showAddNotificationView = false;
-  bool showDetails = false;
-  Translation? translation;
-//
+  bool _failed = false;
+  bool _allowed = true;
+
   @override
   void initState() {
     super.initState();
     loadNotifications();
-    loadAllTranslations();
   }
 
-  Future<void> loadAllTranslations() async {
-    final list = await loadTranslation(sharedPref.getString("selectedValue"));
-    if (list.isNotEmpty) {
+  Future<void> loadNotifications() async {
+    try {
+      final list = await NotificationService.instance.getSavedNotifications();
+      final allowed =
+          await NotificationService.instance.areNotificationsAllowed();
+      list.sort(
+        (a, b) => (a.hour * 60 + a.minute).compareTo(b.hour * 60 + b.minute),
+      );
+      if (!mounted) return;
       setState(() {
-        translation = list.first;
+        savedList = list;
+        _allowed = allowed;
+        isLoading = false;
+        _failed = false;
+      });
+    } catch (e) {
+      debugPrint('Failed to load reminders: $e');
+      if (!mounted) return;
+      setState(() {
+        isLoading = false;
+        _failed = true;
       });
     }
   }
 
-  void loadNotifications() async {
-    savedList = await NotificationService.instance.getSavedNotifications();
-    setState(() {
-      isLoading = false;
-    });
+  Future<void> _add() async {
+    final saved = await showAddReminderSheet(context);
+    if (saved != true || !mounted) return;
+    await loadNotifications();
+    if (!mounted) return;
+    showRisalaSnack(
+      context,
+      S.reminderSaved,
+      icon: Icons.notifications_active_outlined,
+    );
   }
 
-//
+  Future<void> _delete(SavedNotification item) async {
+    final ok = await confirmDestructive(
+      context: context,
+      title: '${S.delete}: ${item.title}',
+      body: S.cannotUndo,
+      confirmLabel: S.delete,
+      cancelLabel: S.cancel,
+    );
+    if (!ok) return;
+    await NotificationService.instance.cancelNotification(item.id);
+    if (!mounted) return;
+    setState(() => savedList.removeWhere((e) => e.id == item.id));
+    showRisalaSnack(context, S.reminderDeleted);
+  }
+
+  Future<void> _deleteAll() async {
+    final ok = await confirmDestructive(
+      context: context,
+      title: S.deleteAllQuestion,
+      body: S.cannotUndo,
+      confirmLabel: S.deleteAll,
+      cancelLabel: S.cancel,
+    );
+    if (!ok) return;
+    await NotificationService.instance.cancelAllNotifications();
+    if (!mounted) return;
+    setState(() => savedList = []);
+  }
+
+  Future<void> _enableNotifications() async {
+    final granted = await NotificationService.instance.requestPermissions();
+    if (!granted) {
+      // Already refused once: only the system settings can change it.
+      await openAppSettings();
+    }
+    if (!mounted) return;
+    final allowed =
+        await NotificationService.instance.areNotificationsAllowed();
+    if (mounted) setState(() => _allowed = allowed);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: Stack(
-        children: [
-          showAddNotificationView == true
-              ? const AddCustomNotification()
-              : Stack(
-                  children: [
-                    ListView.builder(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 22, vertical: 40),
-                      itemCount: savedList.length,
-                      itemBuilder: (context, index) {
-                        final item = savedList[index];
-
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8.0),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceAround,
-                            children: [
-                              CustomButtonIcon(
-                                iconData: Icons.delete_forever,
-                                iconColor: Colors.red,
-                                onPressed: () async {
-                                  await NotificationService.instance
-                                      .cancelNotification(item.id);
-                                  savedList.removeAt(index);
-                                  setState(() {});
-                                },
-                              ),
-                              Card(
-                                color: whiteColor,
-                                child: SizedBox(
-                                  width:
-                                      MediaQuery.of(context).size.width * 0.65,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(8.0),
-                                    child: Column(
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            IconButton(
-                                              onPressed: () {
-                                                setState(() {
-                                                  item.show ??= false;
-                                                  item.show = !item.show!;
-                                                });
-                                              },
-                                              icon: const Icon(
-                                                  Icons.arrow_drop_down),
-                                            ),
-                                            Text(
-                                              item.title,
-                                              style:
-                                                  const TextStyle(fontSize: 22),
-                                            ),
-                                          ],
-                                        ),
-                                        AnimatedSize(
-                                          duration:
-                                              const Duration(milliseconds: 300),
-                                          curve: Curves.easeInOut,
-                                          alignment: Alignment.topCenter,
-                                          child: (item.show ?? false)
-                                              ? Column(
-                                                  children: [
-                                                    Text(item.body),
-                                                    const SizedBox(height: 8),
-                                                    Text(
-                                                        "${translation!.time.isNotEmpty ? translation!.time : 'الوقت'}: ${item.hour}:${item.minute}"),
-                                                    const SizedBox(height: 8),
-                                                    Text(
-                                                        "${translation!.days.isNotEmpty ? translation!.days : 'الأيام'}: ${item.days.join(", ")}"),
-                                                  ],
-                                                )
-                                              : const SizedBox.shrink(),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                    Padding(
-                      padding: const EdgeInsetsGeometry.all(20),
-                      child: CustomButtonIcon(
-                        iconData: Icons.delete_sweep_sharp,
-                        iconColor: Colors.red,
-                        onPressed: () async {
-                          await NotificationService.instance
-                              .cancelAllNotifications();
-                          Navigator.pushReplacement(
-                            // ignore: use_build_context_synchronously
-                            context,
-                            MaterialPageRoute(
-                                builder: (context) => const MainView()),
-                          );
-                          setState(() {});
-                        },
+    return GroundScaffold(
+      title: S.tabReminders,
+      actions: [
+        if (savedList.length > 1)
+          RIconButton(
+            icon: Icons.delete_sweep_outlined,
+            tooltip: S.deleteAll,
+            onGround: true,
+            onPressed: _deleteAll,
+          ),
+      ],
+      body: isLoading
+          ? const RSkeletonList(rows: 4)
+          : _failed
+              ? RStateView(
+                  icon: Icons.error_outline_rounded,
+                  title: S.loadFailed,
+                  actionLabel: MaterialLocalizations.of(context)
+                      .refreshIndicatorSemanticLabel,
+                  onAction: loadNotifications,
+                )
+              : savedList.isEmpty
+                  ? Padding(
+                      padding: EdgeInsets.only(bottom: tabBarInset(context)),
+                      child: RStateView(
+                        icon: Icons.notifications_none_rounded,
+                        title: S.remindersEmptyTitle,
+                        body: S.remindersEmptyBody,
+                        actionLabel: S.newReminder,
+                        onAction: _add,
                       ),
-                    ),
-                  ],
+                    )
+                  : _buildList(context),
+    );
+  }
+
+  Widget _buildList(BuildContext context) {
+    final p = context.palette;
+    return Stack(
+      children: [
+        ListView.separated(
+          padding: EdgeInsets.only(
+            top: RSpace.sm,
+            bottom: tabBarInset(context) + 96,
+          ),
+          itemCount: savedList.length + (_allowed ? 0 : 1),
+          separatorBuilder: (_, i) => (!_allowed && i == 0)
+              ? const SizedBox.shrink()
+              : const RDivider(),
+          itemBuilder: (context, index) {
+            if (!_allowed) {
+              if (index == 0) {
+                return _PermissionNote(onEnable: _enableNotifications);
+              }
+              index -= 1;
+            }
+            final item = savedList[index];
+            return _ReminderRow(item: item, onDelete: () => _delete(item));
+          },
+        ),
+        Positioned(
+          left: RSpace.gutter,
+          right: RSpace.gutter,
+          bottom: tabBarInset(context) + RSpace.lg,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(RRadius.md),
+              boxShadow: [
+                BoxShadow(
+                  color: p.surface.withValues(alpha: 0.9),
+                  blurRadius: 24,
+                  spreadRadius: 12,
                 ),
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOut,
-            bottom: MediaQuery.of(context).size.height * 0.12,
-            right: showAddNotificationView == true
-                ? MediaQuery.of(context).size.width - 150
-                : 50,
-            left: showAddNotificationView == true
-                ? 50
-                : MediaQuery.of(context).size.width - 150,
-            child: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: scandColor,
-                border: Border.all(color: dilutionScandColor, width: 2),
-                shape: BoxShape.circle,
-              ),
-              child: showAddNotificationView == true
-                  ? TextButton(
-                      onPressed: () {
-                        setState(() {
-                          showAddNotificationView = false;
-                        });
-                      },
-                      child: const Icon(
-                        Icons.cancel,
-                        size: 36,
-                        color: whiteColor,
-                      ))
-                  : TextButton(
-                      onPressed: () {
-                        setState(() {
-                          showAddNotificationView = true;
-                        });
-                      },
-                      child: const Icon(
-                        Icons.add_alert,
-                        size: 36,
-                        color: whiteColor,
-                      )),
+              ],
             ),
-          )
+            child: RButton(
+              label: S.newReminder,
+              icon: Icons.add_rounded,
+              onPressed: _add,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReminderRow extends StatelessWidget {
+  const _ReminderRow({required this.item, required this.onDelete});
+
+  final SavedNotification item;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final t = context.type;
+    final days = item.days.length >= 7
+        ? S.everyDay
+        : item.days.join(appLanguage == 'ar' ? '، ' : ', ');
+
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        RSpace.gutter,
+        RSpace.lg,
+        RSpace.sm,
+        RSpace.lg,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  S.time(item.hour, item.minute),
+                  style: t.numeral.copyWith(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w300,
+                    color: p.ink,
+                  ),
+                ),
+                const SizedBox(height: RSpace.xs),
+                Text(item.title, style: t.label.copyWith(fontSize: 16)),
+                if (item.body.trim().isNotEmpty) ...[
+                  const SizedBox(height: RSpace.xxs),
+                  Text(item.body, style: t.bodyMuted),
+                ],
+                const SizedBox(height: RSpace.xs),
+                Text(days, style: t.caption.copyWith(color: p.accent)),
+              ],
+            ),
+          ),
+          RIconButton(
+            icon: Icons.delete_outline_rounded,
+            tooltip: S.delete,
+            color: p.inkMuted,
+            onPressed: onDelete,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PermissionNote extends StatelessWidget {
+  const _PermissionNote({required this.onEnable});
+  final VoidCallback onEnable;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(
+        RSpace.lg,
+        RSpace.sm,
+        RSpace.lg,
+        RSpace.sm,
+      ),
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        RSpace.lg,
+        RSpace.sm,
+        RSpace.sm,
+        RSpace.sm,
+      ),
+      decoration: BoxDecoration(
+        color: p.highlight,
+        borderRadius: BorderRadius.circular(RRadius.md),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.notifications_off_outlined, color: p.accent),
+          const SizedBox(width: RSpace.md),
+          Expanded(
+            child: Text(
+              S.notificationsOff,
+              style: context.type.body.copyWith(fontSize: 15),
+            ),
+          ),
+          TextButton(onPressed: onEnable, child: Text(S.enable)),
         ],
       ),
     );

@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:risala/main.dart';
-import 'package:risala/vars/colors.dart';
+import 'package:risala/design/strings.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 
 class BukhariChapterView extends StatefulWidget {
   const BukhariChapterView({
@@ -141,108 +143,55 @@ class _BukhariChapterViewState extends State<BukhariChapterView> {
       textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
-          iconTheme: IconThemeData(color: mainColor),
-          backgroundColor: scandColor,
           title: FutureBuilder<_ChapterData>(
             future: chapterFuture,
-            builder: (context, snapshot) {
-              if (snapshot.hasData) {
-                return Text(
-                  snapshot.data!.chapterTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: mainColor),
-                );
-              }
-
-              return Text(
-                isArabic ? 'تحميل الباب...' : 'Loading chapter...',
-              );
-            },
+            builder: (context, snapshot) => Text(
+              snapshot.data?.chapterTitle ?? '',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ),
         body: FutureBuilder<_ChapterData>(
           future: chapterFuture,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(
-                child: CircularProgressIndicator(),
-              );
+              return const RLoader();
             }
 
-            if (snapshot.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.error_outline,
-                        size: 42,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        isArabic
-                            ? 'حدث خطأ أثناء تحميل الباب.'
-                            : 'An error occurred while loading this chapter.',
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '${snapshot.error}',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }
-
-            if (!snapshot.hasData) {
-              return Center(
-                child: Text(
-                  isArabic
-                      ? 'تعذر تحميل بيانات الباب.'
-                      : 'Unable to load chapter data.',
-                ),
+            if (snapshot.hasError || !snapshot.hasData) {
+              return RStateView(
+                icon: Icons.error_outline_rounded,
+                title: S.loadFailed,
+                body: isArabic
+                    ? 'تعذّر فتح هذا الباب. ارجع وحاول مرة أخرى.'
+                    : 'This chapter could not be opened. Go back and try again.',
+                actionLabel: S.back,
+                onAction: () => Navigator.of(context).maybePop(),
               );
             }
 
             final data = snapshot.data!;
 
             if (data.hadiths.isEmpty) {
-              return Center(
-                child: Text(
-                  isArabic
-                      ? 'لا توجد أحاديث في هذا الباب.'
-                      : 'No hadiths found in this chapter.',
-                ),
+              return RStateView(
+                icon: Icons.history_edu_outlined,
+                title: isArabic
+                    ? 'لا توجد أحاديث في هذا الباب'
+                    : 'This chapter has no hadiths',
               );
             }
 
-            return ListView.builder(
-              padding: const EdgeInsets.fromLTRB(
-                12,
-                12,
-                12,
-                24,
+            return ListView.separated(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.paddingOf(context).bottom + RSpace.xxxl,
               ),
               itemCount: data.hadiths.length + 1,
+              separatorBuilder: (_, i) =>
+                  i == 0 ? const SizedBox.shrink() : const RDivider(),
               itemBuilder: (context, index) {
-                // رأس الصفحة.
-                if (index == 0) {
-                  return buildChapterHeader(data);
-                }
-
-                // بيانات الحديث.
-                final hadith = data.hadiths[index - 1];
-
-                return buildHadithCard(
-                  hadith,
-                  index - 1,
-                );
+                if (index == 0) return buildChapterHeader(data);
+                return buildHadith(data.hadiths[index - 1], index - 1);
               },
             );
           },
@@ -256,140 +205,100 @@ class _BukhariChapterViewState extends State<BukhariChapterView> {
   // ==========================================
 
   Widget buildChapterHeader(_ChapterData data) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              data.bookTitle,
-              textAlign: isArabic ? TextAlign.right : TextAlign.left,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              data.author,
-              textAlign: isArabic ? TextAlign.right : TextAlign.left,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 14),
-            const Divider(),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Icon(Icons.menu_book_outlined),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    isArabic
-                        ? 'عدد الأحاديث: ${data.totalHadiths}'
-                        : 'Number of hadiths: ${data.totalHadiths}',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+    final p = context.palette;
+    final t = context.type;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        RSpace.gutter,
+        RSpace.sm,
+        RSpace.gutter,
+        RSpace.xl,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(data.chapterTitle, style: t.display.copyWith(fontSize: 28)),
+          const SizedBox(height: RSpace.sm),
+          Text(data.bookTitle, style: t.label.copyWith(color: p.accent)),
+          const SizedBox(height: RSpace.xxs),
+          Text(data.author, style: t.caption),
+          const SizedBox(height: RSpace.xxs),
+          Text(
+            isArabic
+                ? 'عدد الأحاديث: ${data.totalHadiths}'
+                : '${data.totalHadiths} hadiths',
+            style: t.caption,
+          ),
+        ],
       ),
     );
   }
 
   // ==========================================
-  // بطاقة الحديث
+  // الحديث
   // ==========================================
 
-  Widget buildHadithCard(
-    Map<String, dynamic> hadith,
-    int index,
-  ) {
+  Widget buildHadith(Map<String, dynamic> hadith, int index) {
+    final p = context.palette;
+    final t = context.type;
     final hadithId = hadith['id']?.toString() ?? '${index + 1}';
-
     final String arabicText = hadith['arabic']?.toString() ?? '';
 
     final dynamic englishRaw = hadith['english'];
-
     final Map<String, dynamic> englishData = englishRaw is Map
         ? Map<String, dynamic>.from(englishRaw)
         : <String, dynamic>{};
-
     final String narrator = englishData['narrator']?.toString() ?? '';
-
     final String englishText = englishData['text']?.toString() ?? '';
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // رقم الحديث.
-            Align(
-              alignment:
-                  isArabic ? Alignment.centerRight : Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: scandColor,
-                  borderRadius: BorderRadius.circular(20),
-                ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        RSpace.gutter,
+        RSpace.xl,
+        RSpace.gutter,
+        RSpace.xl,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              OctagramBadge(label: hadithId, size: 38),
+              const SizedBox(width: RSpace.md),
+              Expanded(
                 child: Text(
-                  isArabic ? 'حديث رقم $hadithId' : 'Hadith $hadithId',
-                  style: TextStyle(color: mainColor),
+                  isArabic ? 'حديث $hadithId' : 'Hadith $hadithId',
+                  style: t.label.copyWith(color: p.inkMuted),
                 ),
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // النص العربي.
-            if (isArabic)
-              SelectableText(
-                arabicText.isNotEmpty
-                    ? arabicText
-                    : 'لا يتوفر النص العربي لهذا الحديث.',
-                textDirection: TextDirection.rtl,
-                textAlign: TextAlign.justify,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      fontSize: 19,
-                      height: 2,
-                    ),
-              )
-
-            // النص الإنجليزي.
-            else ...[
-              if (narrator.isNotEmpty) ...[
-                Text(
-                  narrator,
-                  textDirection: TextDirection.ltr,
-                  textAlign: TextAlign.left,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-                const SizedBox(height: 10),
-              ],
-              SelectableText(
-                englishText.isNotEmpty
-                    ? englishText
-                    : 'English text is not available for this hadith.',
-                textDirection: TextDirection.ltr,
-                textAlign: TextAlign.justify,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      fontSize: 16,
-                      height: 1.8,
-                    ),
               ),
             ],
+          ),
+          const SizedBox(height: RSpace.md),
+          if (isArabic)
+            SelectableText(
+              arabicText.isNotEmpty
+                  ? arabicText
+                  : 'لا يتوفر النص العربي لهذا الحديث.',
+              textDirection: TextDirection.rtl,
+              style: t.prose,
+            )
+          else ...[
+            if (narrator.isNotEmpty) ...[
+              Text(
+                narrator,
+                style: t.body.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: RSpace.sm),
+            ],
+            SelectableText(
+              englishText.isNotEmpty
+                  ? englishText
+                  : 'English text is not available for this hadith.',
+              textDirection: TextDirection.ltr,
+              style: t.body.copyWith(fontSize: 17, height: 1.7),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

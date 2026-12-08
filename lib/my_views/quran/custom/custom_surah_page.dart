@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:risala/main.dart';
 import 'package:risala/models/quran.dart';
-import 'package:risala/vars/colors.dart';
+import 'package:risala/design/tokens.dart';
+import 'package:risala/design/widgets.dart';
 import 'package:risala/vars/texts.dart';
 
 final Map<int, List<List<SurahToken>>> _surahChunksCache = {};
@@ -107,10 +108,9 @@ class _CustomSurahPageState extends State<CustomSurahPage> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return Center(
-        child: CircularProgressIndicator(
-          color: scandColor,
-        ),
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: RSpace.huge),
+        child: RLoader(),
       );
     }
 
@@ -128,7 +128,10 @@ class _CustomSurahPageState extends State<CustomSurahPage> {
     return ListView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(
+        horizontal: RSpace.gutter,
+        vertical: RSpace.sm,
+      ),
       cacheExtent: 2000,
       itemCount: _chunks.length + 1,
       itemBuilder: (context, index) {
@@ -174,7 +177,8 @@ class _CustomSurahPageState extends State<CustomSurahPage> {
         textAlign: TextAlign.center,
         style: TextStyle(
           fontFamily: 'Amiri',
-          fontSize: quranfontSize,
+          fontSize: quranfontSize * 0.86,
+          color: context.palette.ink,
         ),
       ),
     );
@@ -182,6 +186,7 @@ class _CustomSurahPageState extends State<CustomSurahPage> {
 
   List<InlineSpan> _buildChunkSpans(List<SurahToken> tokens) {
     final List<InlineSpan> spans = [];
+    final palette = context.palette;
 
     String fontFamily = quranfontFamily;
 
@@ -222,9 +227,9 @@ class _CustomSurahPageState extends State<CustomSurahPage> {
             style: TextStyle(
               fontFamily: fontFamily,
               fontSize: quranfontSize,
-              color: isVerseNum
-                  ? (isVerseSelected ? Colors.amber : Colors.grey[700])
-                  : Colors.grey[600],
+              color: isVerseNum ? palette.accent : palette.inkMuted,
+              backgroundColor:
+                  isVerseSelected ? palette.highlight : Colors.transparent,
               height: 2,
             ),
             recognizer: isVerseNum
@@ -248,23 +253,24 @@ class _CustomSurahPageState extends State<CustomSurahPage> {
             style: TextStyle(
               fontFamily: fontFamily,
               fontSize: quranfontSize,
-              color: isVerseSelected
-                  ? Colors.amber
-                  : (isWordSelected ? Colors.blue : Colors.black),
+              color: palette.ink,
               backgroundColor: isWordSelected
-                  ? Colors.blue.withOpacity(0.15)
-                  : Colors.transparent,
+                  ? palette.wordHighlight
+                  : (isVerseSelected
+                      ? palette.highlight
+                      : Colors.transparent),
               height: 2,
             ),
             recognizer: TapGestureRecognizer()
               ..onTap = () {
-                widget.onVerseSelected?.call(null);
-
-                final key = token.wordKey ?? '';
-
-                widget.onWordSelected?.call(
-                  isWordSelected ? '' : key,
-                );
+                // A tap selects the whole verse and remembers the word;
+                // tapping the same word again clears the selection.
+                if (isWordSelected) {
+                  widget.onVerseSelected?.call(null);
+                  widget.onWordSelected?.call('');
+                } else {
+                  widget.onWordSelected?.call(token.wordKey ?? '');
+                }
               },
           ),
         );
