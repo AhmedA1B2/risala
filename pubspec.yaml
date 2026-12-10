@@ -41,7 +41,11 @@ dependencies:
 
   #\
   just_audio: ^0.10.6
-  audio_service: ^0.18.19
+  audio_service:
+    git:
+      url: https://github.com/skiluk/audio_service_tec.git
+      ref: 3bb72e798eafa1ac47e6000c12af34b0a95ad6f0
+      path: audio_service
   audio_session: ^0.1.25
   flutter_background_service: ^5.1.0
 
@@ -188,3 +192,12 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/custom-fonts/#from-packages
+
+# Keep the audio_service interface and Android implementation on the same
+# pinned revision that adds foreground cleanup when playback completes.
+dependency_overrides:
+  audio_service_platform_interface:
+    git:
+      url: https://github.com/skiluk/audio_service_tec.git
+      ref: 3bb72e798eafa1ac47e6000c12af34b0a95ad6f0
+      path: audio_service_platform_interface
