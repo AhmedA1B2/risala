@@ -578,3 +578,4 @@ class QuranHafsAudioService {
 
   // The app-scoped audio handler owns this player and keeps it alive when
   // the Quran reader route is removed.
+}
