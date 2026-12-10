@@ -100,6 +100,7 @@ class _QuranViewState extends State<QuranView> {
 
   late StreamSubscription<PlayerState> _playerSubscription;
   late StreamSubscription<MediaItem?> _mediaItemSubscription;
+  late StreamSubscription<dynamic> _audioServiceEventSubscription;
   int _savedRetry = 0;
   int _searchRetry = 0;
 
@@ -172,6 +173,8 @@ class _QuranViewState extends State<QuranView> {
     );
     _mediaItemSubscription =
         quranAudioHandler.mediaItem.listen(_handleMediaItemChanged);
+    _audioServiceEventSubscription =
+        quranAudioHandler.customEvent.listen(_handleAudioServiceEvent);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _restorePlaybackState(quranAudioHandler.currentMediaItem);
@@ -202,6 +205,13 @@ class _QuranViewState extends State<QuranView> {
     final value = extras[key];
     if (value is int) return value;
     return int.tryParse(value?.toString() ?? '');
+  }
+
+  void _handleAudioServiceEvent(dynamic event) {
+    if (!mounted || event != QuranAudioHandler.playbackErrorEvent) return;
+    ++_playRequestId;
+    _resetPlaybackUi();
+    _showWeakInternetSnackBar();
   }
 
   void _handleMediaItemChanged(MediaItem? item) {
@@ -632,6 +642,7 @@ class _QuranViewState extends State<QuranView> {
     _searchRetryTimer?.cancel();
     _playerSubscription.cancel();
     _mediaItemSubscription.cancel();
+    _audioServiceEventSubscription.cancel();
     _scrollController.dispose();
     _titleVisible.dispose();
     super.dispose();

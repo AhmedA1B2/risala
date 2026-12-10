@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 /// session to Android, iOS, the lock screen, headphones and the in-app reader.
 class QuranAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
+  static const String playbackErrorEvent = 'quranPlaybackError';
   final AudioPlayer player = AudioPlayer();
 
   MediaItem? _currentMediaItem;
@@ -29,6 +30,15 @@ class QuranAudioHandler extends BaseAudioHandler
         clearQuranMediaItem();
       },
     );
+
+    // In just_audio 0.10.x source and playback failures are emitted on
+    // errorStream (not playerStateStream). Clear stale media controls even
+    // when no Quran page is currently mounted.
+    player.errorStream.listen((error) {
+      customEvent.add(playbackErrorEvent);
+      _broadcastPlaybackState(hasError: true);
+      clearQuranMediaItem();
+    });
 
     player.durationStream.listen((duration) {
       final current = _currentMediaItem;
