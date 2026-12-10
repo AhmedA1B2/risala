@@ -12,11 +12,10 @@ import 'package:risala/main.dart';
 import 'package:risala/models/reciters/qaloun/ayah_timing.dart';
 
 class QuranHafsAudioService {
-  ////////////////////////////////////////////////////////////
-  // Audio Player
-  ////////////////////////////////////////////////////////////
+  QuranHafsAudioService({required this.player});
 
-  final AudioPlayer player = AudioPlayer();
+  /// App-scoped player owned by QuranAudioHandler.
+  final AudioPlayer player;
   bool get isPlaying => player.playing;
 
   ////////////////////////////////////////////////////////////
@@ -577,15 +576,5 @@ class QuranHafsAudioService {
 
   /////////////////////////////////////////////////////////
 
-  ////////////////////////////////////////////////////////////
-  // Dispose
-  ////////////////////////////////////////////////////////////
-
-  Future<void> dispose() async {
-    try {
-      await player.stop();
-
-      await player.dispose();
-    } catch (_) {}
-  }
-}
+  // The app-scoped audio handler owns this player and keeps it alive when
+  // the Quran reader route is removed.

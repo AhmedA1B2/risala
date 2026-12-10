@@ -1,6 +1,9 @@
+import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/adapters.dart';
 import 'package:risala/Notifications/notification_service.dart';
+import 'package:risala/audio/quran_audio_handler.dart';
 import 'package:risala/custom/custom_choose%20_lang/custom_choose_lang_view.dart';
 import 'package:risala/design/tokens.dart';
 import 'package:risala/islamic_themes/istoday_eid.dart';
@@ -13,6 +16,7 @@ import 'package:flutter/services.dart';
 late SharedPreferences sharedPref;
 late ValueNotifier<bool> isGoalCompletedNotifier;
 late ValueNotifier<bool> showVideoNotifier;
+late QuranAudioHandler quranAudioHandler;
 
 final RouteObserver<ModalRoute<void>> routeObserver =
     RouteObserver<ModalRoute<void>>();
@@ -25,6 +29,21 @@ void main() async {
   await NotificationService.instance.init();
 
   sharedPref = await SharedPreferences.getInstance();
+
+  quranAudioHandler = await AudioService.init<QuranAudioHandler>(
+    builder: () => QuranAudioHandler(),
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'com.ahmed.risala.quran.audio',
+      androidNotificationChannelName: 'Risala Quran playback',
+      androidNotificationOngoing: true,
+      // Keep the foreground service alive while paused, so a lock-screen
+      // resume does not need to start a foreground service from the background.
+      androidStopForegroundOnPause: false,
+    ),
+  );
+
+  final audioSession = await AudioSession.instance;
+  await audioSession.configure(const AudioSessionConfiguration.speech());
 
   sharedPref.setBool("isToDatEid", isToDatEid(DateTime.now()));
 

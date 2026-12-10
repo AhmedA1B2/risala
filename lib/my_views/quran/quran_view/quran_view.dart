@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
@@ -37,8 +38,10 @@ class QuranView extends StatefulWidget {
 }
 
 class _QuranViewState extends State<QuranView> {
-  final QuranHafsAudioService _audioService = QuranHafsAudioService();
-  final QuranQalounAudioService _audioService2 = QuranQalounAudioService();
+  late final QuranHafsAudioService _audioService =
+      QuranHafsAudioService(player: quranAudioHandler.player);
+  late final QuranQalounAudioService _audioService2 =
+      QuranQalounAudioService(player: quranAudioHandler.player);
   bool isPlayingHafsAyah = false;
   bool isPlayingQalounAyah = false;
 
@@ -95,8 +98,8 @@ class _QuranViewState extends State<QuranView> {
 
   String riwoya = sharedPref.getString("riwoya") ?? "hafs";
 
-  late StreamSubscription<PlayerState> playerSub1;
-  late StreamSubscription<PlayerState> playerSub2;
+  late StreamSubscription<PlayerState> _playerSubscription;
+  late StreamSubscription<MediaItem?> _mediaItemSubscription;
   int _savedRetry = 0;
   int _searchRetry = 0;
 
@@ -160,18 +163,19 @@ class _QuranViewState extends State<QuranView> {
   void initState() {
     super.initState();
 
-    playerSub1 = _audioService.player.playerStateStream.listen(
+    // Both narrations share one AudioPlayer, so one subscription is enough.
+    _playerSubscription = _audioService.player.playerStateStream.listen(
       (state) => _handlePlayerState(_audioService.player, state),
       onError: (Object error, StackTrace stack) {
         _handlePlayerError(_audioService.player);
       },
     );
-    playerSub2 = _audioService2.player.playerStateStream.listen(
-      (state) => _handlePlayerState(_audioService2.player, state),
-      onError: (Object error, StackTrace stack) {
-        _handlePlayerError(_audioService2.player);
-      },
-    );
+    _mediaItemSubscription =
+        quranAudioHandler.mediaItem.listen(_handleMediaItemChanged);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _restorePlaybackState(quranAudioHandler.currentMediaItem);
+    });
 
     unawaited(_initializeView());
 
@@ -188,7 +192,156 @@ class _QuranViewState extends State<QuranView> {
       loadData(),
       _loadIndex(),
     ]);
-    if (mounted) await checkDownloaded();
+    if (mounted) {
+      await checkDownloaded();
+      _restorePlaybackState(quranAudioHandler.currentMediaItem);
+    }
+  }
+
+  int? _readIntExtra(Map<String, dynamic> extras, String key) {
+    final value = extras[key];
+    if (value is int) return value;
+    return int.tryParse(value?.toString() ?? '');
+  }
+
+  void _handleMediaItemChanged(MediaItem? item) {
+    if (!mounted) return;
+
+    if (item == null) {
+      if (_activePlayer != null || _playbackKind != _PlaybackKind.none) {
+        ++_playRequestId;
+        _resetPlaybackUi();
+      }
+      return;
+    }
+
+    final extras = item.extras ?? const <String, dynamic>{};
+    if (_readIntExtra(extras, 'surahNumber') != surahNumber) {
+      if (_activePlayer != null) {
+        ++_playRequestId;
+        _resetPlaybackUi();
+      }
+      return;
+    }
+
+    _restorePlaybackState(item);
+  }
+
+  void _restorePlaybackState(MediaItem? item) {
+    if (!mounted || item == null) return;
+    final extras = item.extras ?? const <String, dynamic>{};
+    if (_readIntExtra(extras, 'surahNumber') != surahNumber) return;
+
+    final narration = extras['riwoya']?.toString();
+    final kind = switch (extras['kind']?.toString()) {
+      'surah' => _PlaybackKind.surah,
+      'ayah' => _PlaybackKind.ayah,
+      'word' => _PlaybackKind.word,
+      _ => _PlaybackKind.none,
+    };
+    if (kind == _PlaybackKind.none ||
+        (narration != 'hafs' && narration != 'qaloun')) {
+      return;
+    }
+
+    final playerState = _audioService.player.playerState;
+    final processing = playerState.processingState;
+    if (processing == ProcessingState.completed) return;
+
+    final verse = _readIntExtra(extras, 'verseNumber');
+    final word = _readIntExtra(extras, 'wordNumber');
+    final loading = processing == ProcessingState.idle ||
+        processing == ProcessingState.loading ||
+        processing == ProcessingState.buffering;
+    final paused = kind == _PlaybackKind.surah &&
+        quranAudioHandler.hasStartedCurrentItem &&
+        !playerState.playing &&
+        processing == ProcessingState.ready;
+
+    setState(() {
+      _activePlayer = _audioService.player;
+      _activeRiwoya = narration;
+      _playbackKind = kind;
+      _isPreparingMainPlayback = loading && kind == _PlaybackKind.surah;
+      _isAyahBusy = loading && kind == _PlaybackKind.ayah;
+      _isWordBusy = loading && kind == _PlaybackKind.word;
+      isitplay = kind == _PlaybackKind.surah;
+      isloading = loading;
+      isPlayerPause = paused;
+      isPlayingAyah = kind == _PlaybackKind.ayah;
+      isPlayingHafsAyah = kind == _PlaybackKind.ayah && narration == 'hafs';
+      isPlayingQalounAyah = kind == _PlaybackKind.ayah && narration == 'qaloun';
+      highlightedVerse = verse;
+      highlightedWordVerse = kind == _PlaybackKind.word ? verse : null;
+      highlightedWord = kind == _PlaybackKind.word ? word : null;
+      iconData = isitplay ? Icons.stop : Icons.play_arrow;
+      iconDataPause = isPlayerPause ? Icons.play_arrow : Icons.pause_rounded;
+      onOff = isitplay ? tr.turnOff : tr.turnOn;
+      positionsOfMusic = kind == _PlaybackKind.surah ? null : -30;
+      sizeoficonOfMusic = kind == _PlaybackKind.surah ? null : 48;
+    });
+  }
+
+  void _resetPlaybackUi() {
+    _cancelLoadingWatchdog();
+    _activePlayer = null;
+    _activeRiwoya = null;
+    _playbackKind = _PlaybackKind.none;
+    _isPreparingMainPlayback = false;
+    _isAyahBusy = false;
+    _isWordBusy = false;
+    if (!mounted) return;
+    setState(() {
+      isloading = false;
+      isitplay = false;
+      isPlayerPause = false;
+      isPlayingHafsAyah = false;
+      isPlayingQalounAyah = false;
+      isPlayingAyah = false;
+      positionsOfMusic = null;
+      sizeoficonOfMusic = null;
+      iconData = Icons.play_arrow;
+      iconDataPause = Icons.pause_rounded;
+      onOff = tr.turnOn;
+    });
+  }
+
+  void _publishQuranMediaItem({
+    required _PlaybackKind kind,
+    required String narration,
+    int? verse,
+    int? word,
+  }) {
+    final isHafs = narration == 'hafs';
+    final reciterName = isHafs
+        ? selectedReciterHafs?.reciterName
+        : selectedReciterQaloun?.reciterName;
+    final name = surahName?.trim().isNotEmpty == true
+        ? surahName!.trim()
+        : '$surahNumber';
+    final surahTitle =
+        appLanguage == 'ar' ? 'سورة $name' : 'Surah $name';
+    final title = switch (kind) {
+      _PlaybackKind.surah => surahTitle,
+      _PlaybackKind.ayah => '${S.ayah(verse ?? 1)} · $surahTitle',
+      _PlaybackKind.word =>
+        '${S.word} · ${S.ayah(verse ?? 1)} · $surahTitle',
+      _PlaybackKind.none => surahTitle,
+    };
+    quranAudioHandler.setQuranMediaItem(
+      QuranAudioHandler.createQuranMediaItem(
+        surahNumber: surahNumber,
+        riwoya: narration,
+        kind: kind.name,
+        title: title,
+        album: S.tabQuran,
+        artist: reciterName?.trim().isNotEmpty == true
+            ? reciterName!.trim()
+            : S.reciter,
+        verseNumber: verse,
+        wordNumber: word,
+      ),
+    );
   }
 
   void _handlePlayerState(AudioPlayer player, PlayerState state) {
@@ -205,15 +358,28 @@ class _QuranViewState extends State<QuranView> {
         break;
       case ProcessingState.ready:
         _cancelLoadingWatchdog(requestId: requestId);
-        if (isloading) setState(() => isloading = false);
+        final paused = _playbackKind == _PlaybackKind.surah &&
+            quranAudioHandler.hasStartedCurrentItem &&
+            !state.playing;
+        if (isloading || isPlayerPause != paused) {
+          setState(() {
+            isloading = false;
+            if (_playbackKind == _PlaybackKind.surah) {
+              isPlayerPause = paused;
+              isitplay = true;
+              iconDataPause =
+                  paused ? Icons.play_arrow : Icons.pause_rounded;
+            }
+          });
+        }
         break;
       case ProcessingState.completed:
         _cancelLoadingWatchdog(requestId: requestId);
         _finishPlayback(requestId);
         break;
       case ProcessingState.idle:
-        // قد تكون idle حالة طبيعية قبل ضبط المصدر. لا نعيد ضبط الواجهة
-        // هنا لأن ذلك قد يلغي عملية تشغيل بدأت للتو.
+        // idle is transient while a new source is being prepared. The media
+        // item stream, not this state alone, determines the active surah.
         break;
     }
   }
@@ -294,9 +460,6 @@ class _QuranViewState extends State<QuranView> {
       try {
         await _audioService.player.stop();
       } catch (_) {}
-      try {
-        await _audioService2.player.stop();
-      } catch (_) {}
     });
     _audioStopQueue = next;
     return next;
@@ -312,19 +475,8 @@ class _QuranViewState extends State<QuranView> {
     _isAyahBusy = false;
     _isWordBusy = false;
 
-    setState(() {
-      isloading = false;
-      isitplay = false;
-      isPlayerPause = false;
-      isPlayingHafsAyah = false;
-      isPlayingQalounAyah = false;
-      isPlayingAyah = false;
-      positionsOfMusic = null;
-      sizeoficonOfMusic = null;
-      iconData = Icons.play_arrow;
-      iconDataPause = Icons.pause_rounded;
-      onOff = tr.turnOn;
-    });
+    _resetPlaybackUi();
+    quranAudioHandler.clearQuranMediaItem();
   }
 
   Future<void> _stopPlayback() async {
@@ -353,6 +505,7 @@ class _QuranViewState extends State<QuranView> {
       });
     }
     await _stopBothPlayersSafely();
+    quranAudioHandler.clearQuranMediaItem();
   }
 
   String _localSurahFilePath({
@@ -477,10 +630,8 @@ class _QuranViewState extends State<QuranView> {
     _cancelLoadingWatchdog();
     _savedRetryTimer?.cancel();
     _searchRetryTimer?.cancel();
-    playerSub1.cancel();
-    playerSub2.cancel();
-    _audioService.dispose();
-    _audioService2.dispose();
+    _playerSubscription.cancel();
+    _mediaItemSubscription.cancel();
     _scrollController.dispose();
     _titleVisible.dispose();
     super.dispose();
@@ -1320,6 +1471,7 @@ class _QuranViewState extends State<QuranView> {
 
     try {
       await _stopBothPlayersSafely();
+      quranAudioHandler.clearQuranMediaItem();
       if (!mounted || requestId != _playRequestId) return;
 
       // تأكد من توفر اسم السورة قبل استخدامه في فحص الملف المحلي.
@@ -1378,6 +1530,10 @@ class _QuranViewState extends State<QuranView> {
       }
 
       if (!mounted || requestId != _playRequestId) return;
+      _publishQuranMediaItem(
+        kind: _PlaybackKind.surah,
+        narration: requestedRiwoya,
+      );
       setState(() {
         _isPreparingMainPlayback = false;
         _activePlayer = requestedPlayer;
@@ -1495,6 +1651,7 @@ class _QuranViewState extends State<QuranView> {
 
     try {
       await _stopBothPlayersSafely();
+      quranAudioHandler.clearQuranMediaItem();
       if (!mounted || requestId != _playRequestId) return;
 
       final internet = await _checkInternetSafely(
@@ -1523,6 +1680,11 @@ class _QuranViewState extends State<QuranView> {
           throw StateError('No timing found for selected ayah.');
         }
         final timing = matchingTimings.first;
+        _publishQuranMediaItem(
+          kind: _PlaybackKind.ayah,
+          narration: selectedRiwoya,
+          verse: selectedVerse,
+        );
         setState(() {
           _activePlayer = player;
           _activeRiwoya = selectedRiwoya;
@@ -1597,6 +1759,7 @@ class _QuranViewState extends State<QuranView> {
 
     try {
       await _stopBothPlayersSafely();
+      quranAudioHandler.clearQuranMediaItem();
       if (!mounted || requestId != _playRequestId) return;
       final internet = await _checkInternetSafely(_audioService.checkInternet);
       if (!mounted || requestId != _playRequestId) return;
@@ -1611,6 +1774,12 @@ class _QuranViewState extends State<QuranView> {
         return;
       }
 
+      _publishQuranMediaItem(
+        kind: _PlaybackKind.word,
+        narration: 'hafs',
+        verse: verse,
+        word: word,
+      );
       setState(() {
         _activePlayer = _audioService.player;
         _activeRiwoya = 'hafs';

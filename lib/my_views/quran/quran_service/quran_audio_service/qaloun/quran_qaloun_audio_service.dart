@@ -11,7 +11,10 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:risala/models/reciters/qaloun/ayah_timing.dart';
 
 class QuranQalounAudioService {
-  final AudioPlayer player = AudioPlayer();
+  QuranQalounAudioService({required this.player});
+
+  /// Shared app-scoped player also used by the Hafs narration.
+  final AudioPlayer player;
   bool get isPlaying => player.playing;
 
   /////////////////////////////////////////////////////////
@@ -231,8 +234,4 @@ Future<bool> checkInternet() async {
     await player.stop();
   }
 
-  /////////////////////////////////////////////////////////
-  void dispose() {
-    player.dispose();
-  }
-}
+  // The shared player is owned by QuranAudioHandler.

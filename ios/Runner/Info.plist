@@ -28,6 +28,12 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
 
+    <!-- Required for Quran audio to continue while the app is backgrounded. -->
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+    </array>
+
     <!-- سبب طلب إذن الموقع: تحديد اتجاه القبلة -->
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>يحتاج تطبيق رسالة إلى موقعك أثناء استخدام التطبيق لتحديد اتجاه القبلة.</string>
