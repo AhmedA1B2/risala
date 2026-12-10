@@ -38,6 +38,8 @@ void main() async {
       // Keep the foreground service alive while paused, so a lock-screen
       // resume does not need to start a foreground service from the background.
       androidStopForegroundOnPause: false,
+      // Remove the media notification when a surah/ayah/word finishes.
+      androidStopForegroundOnCompleted: true,
     ),
   );
 
