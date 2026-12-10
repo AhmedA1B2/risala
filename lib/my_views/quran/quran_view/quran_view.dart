@@ -108,7 +108,6 @@ class _QuranViewState extends State<QuranView> {
   // حالة عملية الصوت النشطة؛ أحداث أي مشغل آخر يتم تجاهلها.
   AudioPlayer? _activePlayer;
   _PlaybackKind _playbackKind = _PlaybackKind.none;
-  String? _activeRiwoya;
   bool _isPreparingMainPlayback = false;
   bool _isAyahBusy = false;
   bool _isWordBusy = false;
@@ -271,7 +270,6 @@ class _QuranViewState extends State<QuranView> {
 
     setState(() {
       _activePlayer = _audioService.player;
-      _activeRiwoya = narration;
       _playbackKind = kind;
       _isPreparingMainPlayback = loading && kind == _PlaybackKind.surah;
       _isAyahBusy = loading && kind == _PlaybackKind.ayah;
@@ -303,7 +301,6 @@ class _QuranViewState extends State<QuranView> {
   void _resetPlaybackUi() {
     _cancelLoadingWatchdog();
     _activePlayer = null;
-    _activeRiwoya = null;
     _playbackKind = _PlaybackKind.none;
     _isPreparingMainPlayback = false;
     _isAyahBusy = false;
@@ -487,7 +484,6 @@ class _QuranViewState extends State<QuranView> {
     if (!mounted || requestId != _playRequestId) return;
     _cancelLoadingWatchdog(requestId: requestId);
     _activePlayer = null;
-    _activeRiwoya = null;
     _playbackKind = _PlaybackKind.none;
     _isPreparingMainPlayback = false;
     _isAyahBusy = false;
@@ -501,7 +497,6 @@ class _QuranViewState extends State<QuranView> {
     ++_playRequestId;
     _cancelLoadingWatchdog();
     _activePlayer = null;
-    _activeRiwoya = null;
     _playbackKind = _PlaybackKind.none;
     _isPreparingMainPlayback = false;
     _isAyahBusy = false;
@@ -1472,7 +1467,6 @@ class _QuranViewState extends State<QuranView> {
     final requestId = ++_playRequestId;
     _cancelLoadingWatchdog();
     _activePlayer = null;
-    _activeRiwoya = null;
     _playbackKind = _PlaybackKind.none;
     _isAyahBusy = false;
     _isWordBusy = false;
@@ -1560,7 +1554,6 @@ class _QuranViewState extends State<QuranView> {
       setState(() {
         _isPreparingMainPlayback = false;
         _activePlayer = requestedPlayer;
-        _activeRiwoya = requestedRiwoya;
         _playbackKind = _PlaybackKind.surah;
         isitplay = true;
         isloading = true;
@@ -1662,7 +1655,6 @@ class _QuranViewState extends State<QuranView> {
     final requestId = ++_playRequestId;
     _cancelLoadingWatchdog();
     _activePlayer = null;
-    _activeRiwoya = null;
     _playbackKind = _PlaybackKind.none;
     _isPreparingMainPlayback = false;
     _isWordBusy = false;
@@ -1716,7 +1708,6 @@ class _QuranViewState extends State<QuranView> {
         );
         setState(() {
           _activePlayer = player;
-          _activeRiwoya = selectedRiwoya;
           _playbackKind = _PlaybackKind.ayah;
           isloading = true;
           isPlayingHafsAyah = true;
@@ -1743,7 +1734,6 @@ class _QuranViewState extends State<QuranView> {
         );
         setState(() {
           _activePlayer = player;
-          _activeRiwoya = selectedRiwoya;
           _playbackKind = _PlaybackKind.ayah;
           isloading = true;
           isPlayingQalounAyah = true;
@@ -1794,7 +1784,6 @@ class _QuranViewState extends State<QuranView> {
     final requestId = ++_playRequestId;
     _cancelLoadingWatchdog();
     _activePlayer = null;
-    _activeRiwoya = null;
     _playbackKind = _PlaybackKind.none;
     _isPreparingMainPlayback = false;
     _isAyahBusy = false;
@@ -1825,7 +1814,6 @@ class _QuranViewState extends State<QuranView> {
       );
       setState(() {
         _activePlayer = _audioService.player;
-        _activeRiwoya = 'hafs';
         _playbackKind = _PlaybackKind.word;
         isitplay = false;
         isloading = true;
