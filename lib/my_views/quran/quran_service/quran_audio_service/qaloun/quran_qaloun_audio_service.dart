@@ -235,3 +235,4 @@ Future<bool> checkInternet() async {
   }
 
   // The shared player is owned by QuranAudioHandler.
+}
