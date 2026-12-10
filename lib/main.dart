@@ -35,7 +35,6 @@ void main() async {
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.ahmed.risala.quran.audio',
       androidNotificationChannelName: 'Risala Quran playback',
-      androidNotificationOngoing: true,
       // Keep the foreground service alive while paused, so a lock-screen
       // resume does not need to start a foreground service from the background.
       androidStopForegroundOnPause: false,
