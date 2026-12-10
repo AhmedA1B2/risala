@@ -19,15 +19,9 @@ class QuranAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   final AudioPlayer player = AudioPlayer();
-  StreamSubscription<PlaybackEvent>? _playbackEventSubscription;
-  StreamSubscription<PlayerState>? _playerStateSubscription;
 
   QuranAudioHandler() {
     _instance = this;
-    _playbackEventSubscription =
-        player.playbackEventStream.listen((_) => _broadcastPlaybackState());
-    _playerStateSubscription =
-        player.playerStateStream.listen((_) => _broadcastPlaybackState());
   }
 
   MediaItem createMediaItem({
@@ -85,38 +79,5 @@ class QuranAudioHandler extends BaseAudioHandler with SeekHandler {
     await player.stop();
   }
 
-  void _broadcastPlaybackState() {
-    final isPlaying = player.playing;
-    playbackState.add(
-      PlaybackState(
-        controls: <MediaControl>[
-          isPlaying ? MediaControl.pause : MediaControl.play,
-          MediaControl.stop,
-        ],
-        androidCompactActionIndices: const <int>[0, 1],
-        systemActions: const <MediaAction>{MediaAction.seek},
-        processingState: _mapProcessingState(player.processingState),
-        playing: isPlaying,
-        updatePosition: player.position,
-        bufferedPosition: player.bufferedPosition,
-        speed: player.speed,
-        queueIndex: 0,
-      ),
-    );
-  }
 
-  AudioProcessingState _mapProcessingState(ProcessingState state) {
-    switch (state) {
-      case ProcessingState.idle:
-        return AudioProcessingState.idle;
-      case ProcessingState.loading:
-        return AudioProcessingState.loading;
-      case ProcessingState.buffering:
-        return AudioProcessingState.buffering;
-      case ProcessingState.ready:
-        return AudioProcessingState.ready;
-      case ProcessingState.completed:
-        return AudioProcessingState.completed;
-    }
-  }
 }

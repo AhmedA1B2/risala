@@ -43,9 +43,10 @@ class NotificationService {
 
     try {
       final timezoneInfo = await FlutterTimezone.getLocalTimezone();
-      tz.setLocalLocation(tz.getLocation(timezoneInfo.name));
+      tz.setLocalLocation(tz.getLocation(timezoneInfo.identifier));
     } catch (error) {
-      debugPrint('Could not read device timezone; using Africa/Tripoli: $error');
+      debugPrint(
+          'Could not read device timezone; using Africa/Tripoli: $error');
       tz.setLocalLocation(tz.getLocation('Africa/Tripoli'));
     }
 
@@ -65,8 +66,8 @@ class NotificationService {
     );
 
     if (Platform.isAndroid) {
-      final androidPlugin = notificationsPlugin
-          .resolvePlatformSpecificImplementation<
+      final androidPlugin =
+          notificationsPlugin.resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
 
       if (androidPlugin != null) {
@@ -86,8 +87,8 @@ class NotificationService {
   /// Ask only when the user creates their first reminder, not at app startup.
   Future<bool> _requestRequiredPermissions() async {
     if (Platform.isIOS) {
-      final iosPlugin = notificationsPlugin
-          .resolvePlatformSpecificImplementation<
+      final iosPlugin =
+          notificationsPlugin.resolvePlatformSpecificImplementation<
               IOSFlutterLocalNotificationsPlugin>();
       final granted = await iosPlugin?.requestPermissions(
         alert: true,
@@ -98,8 +99,8 @@ class NotificationService {
     }
 
     if (Platform.isAndroid) {
-      final androidPlugin = notificationsPlugin
-          .resolvePlatformSpecificImplementation<
+      final androidPlugin =
+          notificationsPlugin.resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
       if (androidPlugin == null) return false;
 
@@ -143,7 +144,10 @@ class NotificationService {
   }) async {
     if (!_initialized) await init();
 
-    final validDays = daysOfWeek.toSet().where((day) => day >= 1 && day <= 7).toList()
+    final validDays = daysOfWeek
+        .toSet()
+        .where((day) => day >= 1 && day <= 7)
+        .toList()
       ..sort();
     if (validDays.isEmpty) {
       throw ArgumentError('At least one valid weekday is required.');
@@ -182,8 +186,7 @@ class NotificationService {
           minute,
         );
 
-        while (scheduledDate.weekday != day ||
-            !scheduledDate.isAfter(now)) {
+        while (scheduledDate.weekday != day || !scheduledDate.isAfter(now)) {
           scheduledDate = scheduledDate.add(const Duration(days: 1));
         }
 
