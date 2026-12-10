@@ -5,6 +5,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:risala/audio/quran_audio_handler.dart';
 import 'package:risala/design/strings.dart';
 import 'package:risala/design/tokens.dart';
 import 'package:risala/design/widgets.dart';
