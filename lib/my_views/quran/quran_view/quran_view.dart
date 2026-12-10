@@ -176,9 +176,9 @@ class _QuranViewState extends State<QuranView> {
     _audioServiceEventSubscription =
         quranAudioHandler.customEvent.listen(_handleAudioServiceEvent);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _restorePlaybackState(quranAudioHandler.currentMediaItem);
-    });
+    // Restore before the first frame so an active background surah never
+    // briefly appears as an idle Play button when the reader is reopened.
+    _restorePlaybackState(quranAudioHandler.currentMediaItem);
 
     unawaited(_initializeView());
 
@@ -290,6 +290,13 @@ class _QuranViewState extends State<QuranView> {
       positionsOfMusic = kind == _PlaybackKind.surah ? null : -30;
       sizeoficonOfMusic = kind == _PlaybackKind.surah ? null : 48;
     });
+
+    if (loading) {
+      _startLoadingWatchdog(
+        player: _audioService.player,
+        requestId: _playRequestId,
+      );
+    }
   }
 
   void _resetPlaybackUi() {
@@ -1449,10 +1456,14 @@ class _QuranViewState extends State<QuranView> {
     final requestedRiwoya = hafs ? 'hafs' : 'qaloun';
     final requestedPlayer = hafs ? _audioService.player : _audioService2.player;
 
-    if (_isPreparingMainPlayback ||
-        (_playbackKind == _PlaybackKind.surah &&
-            _activeRiwoya == requestedRiwoya &&
-            identical(_activePlayer, requestedPlayer))) {
+    final currentItem = quranAudioHandler.currentMediaItem;
+    final currentExtras = currentItem?.extras ?? const <String, dynamic>{};
+    final sameSurahIsActive =
+        _readIntExtra(currentExtras, 'surahNumber') == surahNumber &&
+            currentExtras['kind'] == 'surah' &&
+            currentExtras['riwoya'] == requestedRiwoya;
+
+    if (_isPreparingMainPlayback || sameSurahIsActive) {
       await _stopPlayback();
       return;
     }
@@ -1629,9 +1640,15 @@ class _QuranViewState extends State<QuranView> {
 
     final player = hafs ? _audioService.player : _audioService2.player;
     final selectedRiwoya = hafs ? 'hafs' : 'qaloun';
-    if (_playbackKind == _PlaybackKind.ayah &&
-        identical(player, _activePlayer) &&
-        _activeRiwoya == selectedRiwoya) {
+    final activeItem = quranAudioHandler.currentMediaItem;
+    final activeExtras = activeItem?.extras ?? const <String, dynamic>{};
+    final sameAyahIsActive =
+        _readIntExtra(activeExtras, 'surahNumber') == surahNumber &&
+            _readIntExtra(activeExtras, 'verseNumber') == selectedVerse &&
+            activeExtras['kind'] == 'ayah' &&
+            activeExtras['riwoya'] == selectedRiwoya;
+
+    if (sameAyahIsActive) {
       await _stopPlayback();
       return;
     }
@@ -1718,6 +1735,11 @@ class _QuranViewState extends State<QuranView> {
           throw StateError('No timing found for selected ayah.');
         }
         final timing = matchingTimings.first;
+        _publishQuranMediaItem(
+          kind: _PlaybackKind.ayah,
+          narration: selectedRiwoya,
+          verse: selectedVerse,
+        );
         setState(() {
           _activePlayer = player;
           _activeRiwoya = selectedRiwoya;
@@ -1753,7 +1775,16 @@ class _QuranViewState extends State<QuranView> {
     final verse = highlightedWordVerse;
     final word = highlightedWord;
     if (verse == null || word == null) return;
-    if (_isWordBusy) {
+    final activeItem = quranAudioHandler.currentMediaItem;
+    final activeExtras = activeItem?.extras ?? const <String, dynamic>{};
+    final sameWordIsActive =
+        _readIntExtra(activeExtras, 'surahNumber') == surahNumber &&
+            _readIntExtra(activeExtras, 'verseNumber') == verse &&
+            _readIntExtra(activeExtras, 'wordNumber') == word &&
+            activeExtras['kind'] == 'word' &&
+            activeExtras['riwoya'] == 'hafs';
+
+    if (sameWordIsActive || _isWordBusy) {
       await _stopPlayback();
       return;
     }
