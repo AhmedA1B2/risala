@@ -34,6 +34,7 @@ if (flutterVersionName == null) {
 android {
     namespace = "com.ahmed.risala"
     compileSdk = flutter.compileSdkVersion
+    buildToolsVersion = "36.0.0"
     ndkVersion = "30.0.15729638"
 
     // --- إعدادات توقيع التطبيق ---
@@ -68,7 +69,7 @@ android {
         release {
             // هنا قمنا بتغيير التوقيع من debug إلى release
             signingConfig = signingConfigs.release
-            
+
             // تفعيل ضغط الكود لتقليل حجم التطبيق (اختياري)
             minifyEnabled true
             shrinkResources true
