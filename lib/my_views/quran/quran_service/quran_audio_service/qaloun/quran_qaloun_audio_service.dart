@@ -6,9 +6,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import 'package:risala/models/reciters/qaloun/ayah_timing.dart';
+import 'package:risala/my_views/quran/quran_service/quran_audio_file_store.dart';
 
 class QuranQalounAudioService {
   QuranQalounAudioService({required this.player});
@@ -125,111 +125,60 @@ Future<bool> checkInternet() async {
     Function(double progress)? onProgress,
   ) async {
     try {
-      /////////////////////////////////////////////////////
-      // الصلاحيات
-      /////////////////////////////////////////////////////
-
-      if (Platform.isAndroid) {
-        // Android 13+
-        await Permission.audio.request();
-
-        // Android 12 وأقل
-        await Permission.storage.request();
-      }
-
-      /////////////////////////////////////////////////////
-      // رابط الملف
-      /////////////////////////////////////////////////////
+      final existingPath = await findDownloadedSurahPath(
+        surah,
+        reciterid,
+        surahName,
+      );
+      if (existingPath != null) return existingPath;
 
       final url = "$urlReciter${surah.toString().padLeft(3, '0')}.mp3";
-
-      /////////////////////////////////////////////////////
-      // مجلد Music الحقيقي
-      /////////////////////////////////////////////////////
-
-      final Directory musicDir = Directory(
-        "/storage/emulated/0/Music/Risala Quran/Qaloun$reciterid",
+      final file = await QuranAudioFileStore.fileForDownload(
+        riwoya: 'qaloun',
+        reciterId: reciterid,
+        surah: surah,
       );
-
-      /////////////////////////////////////////////////////
-      // إنشاء المجلد
-      /////////////////////////////////////////////////////
-
-      if (!await musicDir.exists()) {
-        await musicDir.create(
-          recursive: true,
-        );
-      }
-
-      /////////////////////////////////////////////////////
-      // اسم الملف
-      /////////////////////////////////////////////////////
-
-      final String filePath =
-          "${musicDir.path}/${surah.toString().padLeft(3, '0')} - $surahName.mp3";
-
-      /////////////////////////////////////////////////////
-      // التحميل
-      /////////////////////////////////////////////////////
+      await file.parent.create(recursive: true);
 
       await Dio().download(
         url,
-        filePath,
+        file.path,
         deleteOnError: true,
-        onReceiveProgress: (
-          received,
-          total,
-        ) {
+        onReceiveProgress: (received, total) {
           if (total > 0 && onProgress != null) {
-            onProgress(
-              received / total,
-            );
+            onProgress(received / total);
           }
         },
       );
 
-      /////////////////////////////////////////////////////
-      // تحديث ملفات النظام
-      /////////////////////////////////////////////////////
-
-      await Process.run(
-        'am',
-        [
-          'broadcast',
-          '-a',
-          'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
-          '-d',
-          'file://$filePath'
-        ],
-      );
-
-      debugPrint(
-        "تم حفظ السورة في: $filePath",
-      );
-
-      return filePath;
+      return file.path;
     } catch (e) {
-      debugPrint(
-        "خطأ أثناء التحميل: $e",
-      );
-
+      debugPrint("خطأ أثناء تنزيل السورة: $e");
       return null;
     }
   }
 
-  /////////////////////////////////////////////////////////
+  Future<String?> findDownloadedSurahPath(
+    int surah,
+    String reciterid,
+    String surahName,
+  ) {
+    return QuranAudioFileStore.findExistingSurah(
+      riwoya: 'qaloun',
+      reciterId: reciterid,
+      surah: surah,
+      surahName: surahName,
+    );
+  }
+
   Future<bool> isSurahDownloaded(
     int surah,
     String reciterid,
     String surahName,
   ) async {
-    final filePath =
-        "/storage/emulated/0/Music/Risala Quran/Qaloun$reciterid/${surah.toString().padLeft(3, '0')} - $surahName.mp3";
-
-    return File(filePath).exists();
+    return await findDownloadedSurahPath(surah, reciterid, surahName) != null;
   }
 
-/////////////////////////////////////////////////////////////
   Future<void> stop() async {
     await player.stop();
   }

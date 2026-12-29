@@ -18,6 +18,7 @@ import 'package:risala/my_views/quran/custom/custom_surah_page.dart';
 import 'package:risala/my_views/quran/custom/custom_surah_page_for_ss.dart';
 import 'package:risala/my_views/quran/quran_service/quran_audio_service/hafs/quran_hafs_audio_service.dart';
 import 'package:risala/my_views/quran/quran_service/quran_audio_service/qaloun/quran_qaloun_audio_service.dart';
+import 'package:risala/my_views/quran/quran_service/tafsir_ayah_alignment.dart';
 import 'package:risala/translation/translation.dart';
 
 enum _PlaybackKind { none, surah, ayah, word }
@@ -521,22 +522,6 @@ class _QuranViewState extends State<QuranView> {
     quranAudioHandler.clearQuranMediaItem();
   }
 
-  String _localSurahFilePath({
-    required bool hafs,
-    required int requestedSurah,
-    required String requestedName,
-    required int hafsReciterId,
-    required String qalounReciterId,
-  }) {
-    final paddedSurah = requestedSurah.toString().padLeft(3, '0');
-    if (hafs) {
-      return '/storage/emulated/0/Music/Risala Quran/$hafsReciterId/'
-          '$paddedSurah - $requestedName--$hafsReciterId.mp3';
-    }
-    return '/storage/emulated/0/Music/Risala Quran/Qaloun$qalounReciterId/'
-        '$paddedSurah - $requestedName.mp3';
-  }
-
   Future<void> _queueLocalFilePlayback({
     required int requestId,
     required AudioPlayer player,
@@ -859,12 +844,45 @@ class _QuranViewState extends State<QuranView> {
     final language = sharedPref.getString("selectedValue") ?? "ar";
     try {
       final map = await _loadTafsirMap(language);
-      return map['$surah:$ayah'];
+
+      if (riwoya != 'qaloun') {
+        return map['$surah:$ayah'];
+      }
+
+      // Qalun and Hafs do not always share the same ayah boundaries.
+      // Translate the selected Qalun ayah into the Hafs ayah(s) whose text
+      // it contains, without changing the original tafsir JSON files.
+      final sourceAyahs =
+          await TafsirAyahAlignment.hafsAyahsForQalounAyah(surah, ayah);
+      if (sourceAyahs.isEmpty) return null;
+
+      if (sourceAyahs.length == 1) {
+        final sourceAyah = sourceAyahs.first;
+        final explanation = map['$surah:$sourceAyah'];
+        if (explanation == null || sourceAyah == ayah) return explanation;
+
+        final heading = appLanguage == 'ar'
+            ? 'رقم الآية في ترقيم حفص: ${S.ayah(sourceAyah)}'
+            : 'Hafs verse number: ${S.ayah(sourceAyah)}';
+        return '$heading\n$explanation';
+      }
+
+      final explanations = <String>[];
+      for (final sourceAyah in sourceAyahs) {
+        final explanation = map['$surah:$sourceAyah'];
+        if (explanation == null || explanation.trim().isEmpty) continue;
+
+        final heading = appLanguage == 'ar'
+            ? 'رقم الآية في ترقيم حفص: ${S.ayah(sourceAyah)}'
+            : 'Hafs numbering: ${S.ayah(sourceAyah)}';
+        explanations.add('$heading\n$explanation');
+      }
+
+      return explanations.isEmpty ? null : explanations.join('\n\n');
     } catch (_) {
       return null;
     }
   }
-
 
   // ---------------------------------------------------------------------
   // Selection
@@ -1358,6 +1376,9 @@ class _QuranViewState extends State<QuranView> {
       context: context,
       title: S.tafsir,
       subtitle: '${surahName ?? ''}  ${S.ayah(verse)}',
+      // The tafsir sheet is informational, not an expandable drawer. Keeping
+      // modal drag disabled avoids gesture-arena conflicts with its scroll view.
+      enableDrag: false,
       builder: (ctx) => FutureBuilder<String?>(
         future: getTafsir(surahNumber, verse),
         builder: (ctx, snapshot) {
@@ -1503,30 +1524,17 @@ class _QuranViewState extends State<QuranView> {
       final requestedHafsId = idOfReciterHafs;
       final requestedQalounId = idOfReciterQaloun;
 
-      bool localFileAvailable = false;
+      String? requestedLocalPath;
       try {
-        localFileAvailable = hafs
-            ? await _audioService.isSurahDownloaded(
+        requestedLocalPath = hafs
+            ? await _audioService.findDownloadedSurahPath(
                 requestedSurah, requestedHafsId, requestedName)
-            : await _audioService2.isSurahDownloaded(
+            : await _audioService2.findDownloadedSurahPath(
                 requestedSurah, requestedQalounId, requestedName);
       } catch (_) {
-        localFileAvailable = false;
+        requestedLocalPath = null;
       }
-      if (!mounted || requestId != _playRequestId) return;
-
-      String? requestedLocalPath;
-      if (localFileAvailable) {
-        requestedLocalPath = _localSurahFilePath(
-          hafs: hafs,
-          requestedSurah: requestedSurah,
-          requestedName: requestedName,
-          hafsReciterId: requestedHafsId,
-          qalounReciterId: requestedQalounId,
-        );
-        // لا تعتمد على سجل التنزيل وحده؛ تحقق من وجود الملف نفسه.
-        localFileAvailable = await File(requestedLocalPath).exists();
-      }
+      final localFileAvailable = requestedLocalPath != null;
 
       if (!localFileAvailable) {
         requestedLocalPath = null;

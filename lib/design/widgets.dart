@@ -799,10 +799,12 @@ Future<T?> showRisalaSheet<T>({
   required WidgetBuilder builder,
   String? subtitle,
   bool expand = false,
+  bool enableDrag = true,
 }) {
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
+    enableDrag: enableDrag,
     useSafeArea: true,
     showDragHandle: false,
     builder: (ctx) {
