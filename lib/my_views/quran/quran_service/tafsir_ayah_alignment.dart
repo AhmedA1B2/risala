@@ -171,7 +171,7 @@ int _readAyahNumber(dynamic value) {
 
 List<String> _normalizedWords(String text) {
   return text
-      .split(RegExp(r'\\s+'))
+      .split(RegExp(r'\s+'))
       .map(_normalizeArabicWord)
       .where((word) => word.isNotEmpty)
       .toList(growable: false);
