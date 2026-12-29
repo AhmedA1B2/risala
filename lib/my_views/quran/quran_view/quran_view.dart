@@ -1376,6 +1376,9 @@ class _QuranViewState extends State<QuranView> {
       context: context,
       title: S.tafsir,
       subtitle: '${surahName ?? ''}  ${S.ayah(verse)}',
+      // The tafsir sheet is informational, not an expandable drawer. Keeping
+      // modal drag disabled avoids gesture-arena conflicts with its scroll view.
+      enableDrag: false,
       builder: (ctx) => FutureBuilder<String?>(
         future: getTafsir(surahNumber, verse),
         builder: (ctx, snapshot) {
