@@ -1,15 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import 'package:risala/main.dart';
 import 'package:risala/models/reciters/qaloun/ayah_timing.dart';
+import 'package:risala/my_views/quran/quran_service/quran_audio_file_store.dart';
 
 class QuranHafsAudioService {
   QuranHafsAudioService({required this.player});
@@ -381,42 +380,6 @@ class QuranHafsAudioService {
   }
 
   ////////////////////////////////////////////////////////////
-  // Request Permissions
-  ////////////////////////////////////////////////////////////
-
-  Future<bool> _requestPermissions() async {
-    try {
-      if (!Platform.isAndroid) {
-        return true;
-      }
-
-      //////////////////////////////////////////////////////
-      // Android 13+
-      //////////////////////////////////////////////////////
-
-      final audioStatus = await Permission.audio.request();
-
-      //////////////////////////////////////////////////////
-      // Android <= 12
-      //////////////////////////////////////////////////////
-
-      final storageStatus = await Permission.storage.request();
-
-      //////////////////////////////////////////////////////
-      // Validate
-      //////////////////////////////////////////////////////
-
-      if (audioStatus.isDenied && storageStatus.isDenied) {
-        return false;
-      }
-
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  ////////////////////////////////////////////////////////////
   // Download Surah
   ////////////////////////////////////////////////////////////
 
@@ -428,137 +391,58 @@ class QuranHafsAudioService {
     Function(double progress)? onProgress,
   ) async {
     try {
-      //////////////////////////////////////////////////////
-      // Permissions
-      //////////////////////////////////////////////////////
-
-      final hasPermission = await _requestPermissions();
-
-      if (!hasPermission) {
-        debugPrint(
-          "Permission Denied",
-        );
-
-        return null;
-      }
-
-      //////////////////////////////////////////////////////
-      // URL
-      //////////////////////////////////////////////////////
+      final existingPath = await findDownloadedSurahPath(
+        surah,
+        int.tryParse(reciterNum) ?? 0,
+        surahName,
+      );
+      if (existingPath != null) return existingPath;
 
       final url = "$urlReciter${surah.toString().padLeft(3, '0')}.mp3";
-
-      //////////////////////////////////////////////////////
-      // Directory
-      //////////////////////////////////////////////////////
-
-      final Directory reciterDir = Directory(
-        "/storage/emulated/0/Music/Risala Quran/Hafs$reciterNum",
+      final file = await QuranAudioFileStore.fileForDownload(
+        riwoya: 'hafs',
+        reciterId: reciterNum,
+        surah: surah,
       );
-
-      //////////////////////////////////////////////////////
-      // Create Directory
-      //////////////////////////////////////////////////////
-
-      if (!await reciterDir.exists()) {
-        await reciterDir.create(
-          recursive: true,
-        );
-      }
-
-      //////////////////////////////////////////////////////
-      // File Path
-      //////////////////////////////////////////////////////
-
-      final filePath =
-          "${reciterDir.path}/${surah.toString().padLeft(3, '0')} - $surahName.mp3";
-
-      //////////////////////////////////////////////////////
-      // File Exists
-      //////////////////////////////////////////////////////
-
-      final file = File(filePath);
-
-      if (await file.exists()) {
-        return filePath;
-      }
-
-      //////////////////////////////////////////////////////
-      // Download
-      //////////////////////////////////////////////////////
+      await file.parent.create(recursive: true);
 
       await _dio.download(
         url,
-        filePath,
+        file.path,
         deleteOnError: true,
-        onReceiveProgress: (
-          received,
-          total,
-        ) {
-          if (total <= 0) {
-            return;
-          }
-
-          if (onProgress != null) {
-            onProgress(
-              received / total,
-            );
+        onReceiveProgress: (received, total) {
+          if (total > 0 && onProgress != null) {
+            onProgress(received / total);
           }
         },
       );
 
-      //////////////////////////////////////////////////////
-      // Media Scan
-      //////////////////////////////////////////////////////
-
-      if (Platform.isAndroid) {
-        await Process.run(
-          'am',
-          [
-            'broadcast',
-            '-a',
-            'android.intent.action.MEDIA_SCANNER_SCAN_FILE',
-            '-d',
-            'file://$filePath'
-          ],
-        );
-      }
-
-      //////////////////////////////////////////////////////
-      // Done
-      //////////////////////////////////////////////////////
-
-      debugPrint(
-        "Downloaded: $filePath",
-      );
-
-      return filePath;
+      return file.path;
     } catch (e) {
-      debugPrint(
-        "Download Error: $e",
-      );
-
+      debugPrint("Download Error: $e");
       return null;
     }
   }
 
-  ////////////////////////////////////////////////////////////
-  // Check Downloaded
-  ////////////////////////////////////////////////////////////
+  Future<String?> findDownloadedSurahPath(
+    int surah,
+    int reciterNum,
+    String surahName,
+  ) {
+    return QuranAudioFileStore.findExistingSurah(
+      riwoya: 'hafs',
+      reciterId: reciterNum.toString(),
+      surah: surah,
+      surahName: surahName,
+    );
+  }
 
   Future<bool> isSurahDownloaded(
     int surah,
     int reciterNum,
     String surahName,
   ) async {
-    try {
-      final filePath =
-          "/storage/emulated/0/Music/Risala Quran/Hafs$reciterNum/${surah.toString().padLeft(3, '0')} - $surahName.mp3";
-
-      return File(filePath).exists();
-    } catch (_) {
-      return false;
-    }
+    return await findDownloadedSurahPath(surah, reciterNum, surahName) != null;
   }
 
   ////////////////////////////////////////////////////////////
