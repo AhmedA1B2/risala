@@ -85,9 +85,7 @@ class QuranAudioFileStore {
 
         await for (final entity in directory.list(followLinks: false)) {
           if (entity is! File) continue;
-          final name = entity.uri.pathSegments.isEmpty
-              ? ''
-              : entity.uri.pathSegments.last;
+          final name = entity.path.split(Platform.pathSeparator).last;
           if (!name.startsWith('$paddedSurah - ') &&
               !name.startsWith('$paddedSurah-')) {
             continue;
