@@ -85,7 +85,7 @@ Map<int, List<int>> buildQalounToHafsAyahMap({
     final matchedHafsAyahs = <int>[];
     var matchedWords = 0;
 
-    for (final word in group.words) {
+    for (var wordIndex = 0; wordIndex < group.words.length; wordIndex++) {
       final found = _findNextMatchingWord(
         qalounWords: qalounWords,
         qalounIndex: qalounCursor,
@@ -183,7 +183,7 @@ String _normalizeArabicWord(String word) {
   // Remove tashkeel, Quranic annotation marks and tatweel. These differ
   // considerably between the Hafs and Qalun text assets.
   value = value.replaceAll(
-    RegExp(r'[\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]'),
+    RegExp(r'[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]'),
     '',
   );
   value = value.replaceAll('ـ', '');
@@ -199,7 +199,7 @@ String _normalizeArabicWord(String word) {
 
   // Ignore punctuation and non-letter Quranic signs attached to words.
   value = value.replaceAll(
-    RegExp(r'[^\\u0621-\\u064A\\u066E-\\u06D3\\u06FA-\\u06FC]'),
+    RegExp(r'[^\u0621-\u064A\u066E-\u06D3\u06FA-\u06FC]'),
     '',
   );
   return value;
