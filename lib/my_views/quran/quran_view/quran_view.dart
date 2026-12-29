@@ -862,9 +862,9 @@ class _QuranViewState extends State<QuranView> {
         if (explanation == null || sourceAyah == ayah) return explanation;
 
         final heading = appLanguage == 'ar'
-            ? 'رقم الآية في رقم الآية في ترقيم حفص: ${S.ayah(sourceAyah)}'
+            ? 'رقم الآية في ترقيم حفص: ${S.ayah(sourceAyah)}'
             : 'Hafs verse number: ${S.ayah(sourceAyah)}';
-        return '$heading\\n$explanation';
+        return '$heading\n$explanation';
       }
 
       final explanations = <String>[];
