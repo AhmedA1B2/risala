@@ -857,7 +857,14 @@ class _QuranViewState extends State<QuranView> {
       if (sourceAyahs.isEmpty) return null;
 
       if (sourceAyahs.length == 1) {
-        return map['$surah:${sourceAyahs.first}'];
+        final sourceAyah = sourceAyahs.first;
+        final explanation = map['$surah:$sourceAyah'];
+        if (explanation == null || sourceAyah == ayah) return explanation;
+
+        final heading = appLanguage == 'ar'
+            ? 'رقم الآية في رقم الآية في ترقيم حفص: ${S.ayah(sourceAyah)}'
+            : 'Hafs verse number: ${S.ayah(sourceAyah)}';
+        return '$heading\\n$explanation';
       }
 
       final explanations = <String>[];
@@ -866,7 +873,7 @@ class _QuranViewState extends State<QuranView> {
         if (explanation == null || explanation.trim().isEmpty) continue;
 
         final heading = appLanguage == 'ar'
-            ? 'ترقيم حفص: ${S.ayah(sourceAyah)}'
+            ? 'رقم الآية في ترقيم حفص: ${S.ayah(sourceAyah)}'
             : 'Hafs numbering: ${S.ayah(sourceAyah)}';
         explanations.add('$heading\n$explanation');
       }
