@@ -35,7 +35,7 @@ android {
     namespace = "com.ahmed.risala"
     compileSdk = flutter.compileSdkVersion
     buildToolsVersion = "36.0.0"
-    ndkVersion = "30.0.15729638"
+    ndkVersion = "30.0.16248370"
 
     // --- إعدادات توقيع التطبيق ---
     signingConfigs {
