@@ -66,6 +66,38 @@ class QuranAudioFileStore {
           return legacyFile.path;
         }
       }
+
+      // Also search by the numeric surah prefix. Older releases used the
+      // current interface language in the filename, so a language change
+      // must not make an existing download disappear.
+      final legacyDirectories = riwoya == 'qaloun'
+          ? [
+              '/storage/emulated/0/Music/Risala Quran/Qaloun$reciterId',
+            ]
+          : [
+              '/storage/emulated/0/Music/Risala Quran/Hafs$reciterId',
+              '/storage/emulated/0/Music/Risala Quran/$reciterId',
+            ];
+
+      for (final directoryPath in legacyDirectories) {
+        final directory = Directory(directoryPath);
+        if (!await directory.exists()) continue;
+
+        await for (final entity in directory.list(followLinks: false)) {
+          if (entity is! File) continue;
+          final name = entity.uri.pathSegments.isEmpty
+              ? ''
+              : entity.uri.pathSegments.last;
+          if (!name.startsWith('$paddedSurah - ') &&
+              !name.startsWith('$paddedSurah-')) {
+            continue;
+          }
+          if (name.toLowerCase().endsWith('.mp3') &&
+              await entity.length() > 0) {
+            return entity.path;
+          }
+        }
+      }
     } catch (_) {
       // A legacy public folder may be inaccessible under scoped storage.
     }
